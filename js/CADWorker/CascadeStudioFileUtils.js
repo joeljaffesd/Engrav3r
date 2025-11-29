@@ -26,32 +26,47 @@ const loadFileSync = async (file) => {
 function loadFiles(files) {
   let extFiles = {};
   sceneShapes = [];
+  let loadedCount = 0;
+  
   for (let i = 0; i < files.length; i++) {
-    var lastImportedShape = null;
     loadFileSync(files[i]).then(async (fileText) => {
       let fileName = files[i].name;
+      let importedShape = null;
+      
       if (fileName.toLowerCase().includes(".stl")) {
-        lastImportedShape = importSTL(fileName, fileText);
+        importedShape = importSTL(fileName, fileText);
       } else {
-        lastImportedShape = importSTEPorIGES(fileName, fileText);
+        importedShape = importSTEPorIGES(fileName, fileText);
       }
+      
+      // Add the shape to the scene if import was successful
+      if (importedShape) {
+        sceneShapes.push(importedShape);
+        console.log("Added shape to sceneShapes. Total shapes: " + sceneShapes.length);
+      } else {
+        console.error("Failed to import " + fileName);
+      }
+      
       extFiles[fileName] = { content: fileText };
-    }).then(async () => {
-      if (lastImportedShape) {
-        sceneShapes.push(lastImportedShape);
-      }
-      if (i === files.length - 1) {
-        if (lastImportedShape) {
+      loadedCount++;
+      
+      // When all files are loaded, render them
+      if (loadedCount === files.length) {
+        console.log("All files loaded. sceneShapes.length = " + sceneShapes.length);
+        if (sceneShapes.length > 0) {
           console.log("Imports complete, rendering shapes now...");
-          let response = messageHandlers["combineAndRenderShapes"]({ maxDeviation: GUIState['MeshRes'] || 0.1, sceneOptions: GUIState });
+          // Ensure GUIState exists and has default values
+          let meshRes = (GUIState && GUIState['MeshRes']) || 0.1;
+          let sceneOptions = GUIState || { groundPlaneVisible: true, gridVisible: true };
+          let response = messageHandlers["combineAndRenderShapes"]({ maxDeviation: meshRes, sceneOptions: sceneOptions });
           postMessage({ "type": "combineAndRenderShapes", payload: response });
+        } else {
+          console.error("No shapes to render!");
         }
+        postMessage({ "type": "loadFiles", payload: extFiles });
       }
-      //consoleGolden.setState(extFiles);
-      postMessage({ "type": "loadFiles", payload: extFiles });
-      //return extFiles;
     });
-  };
+  }
 }
 messageHandlers["loadFiles"] = loadFiles;
 

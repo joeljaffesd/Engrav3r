@@ -56,34 +56,23 @@ function initialize(projectContent = null) {
         }
 
         // Define the Default Golden Layout
-        // Code on the left, Model on the right
-        // Console on the bottom right
+        // CAD View Full Screen with Console on the Bottom
         myLayout = new GoldenLayout({
             content: [{
-                type: 'row',
+                type: 'column',
                 content: [{
                     type: 'component',
-                    componentName: 'codeEditor',
-                    title: '* Untitled',
-                    componentState: { code: codeStr },
-                    width: 50.0,
+                    componentName: 'cascadeView',
+                    title: 'CAD View',
+                    componentState: GUIState,
                     isClosable: false
                 }, {
-                    type: 'column',
-                    content: [{
-                        type: 'component',
-                        componentName: 'cascadeView',
-                        title: 'CAD View',
-                        componentState: GUIState,
-                        isClosable: false
-                    }, {
-                        type: 'component',
-                        componentName: 'console',
-                        title: 'Console',
-                        componentState: {},
-                        height: 20.0,
-                        isClosable: false
-                    }]
+                    type: 'component',
+                    componentName: 'console',
+                    title: 'Console',
+                    componentState: {},
+                    height: 20.0,
+                    isClosable: false
                 }]
             }],
             settings: {
@@ -267,33 +256,7 @@ function initialize(projectContent = null) {
                 console.log("Generating Model");
             };
 
-            document.onkeydown = function (e) {
-                // Force the F5 Key to refresh the model instead of refreshing the page
-                if ((e.which || e.keyCode) == 116) {
-                    e.preventDefault();
-                    monacoEditor.evaluateCode(true);
-                    return false;
-                }
-                // Save the project on Ctrl+S
-                if (String.fromCharCode(e.keyCode).toLowerCase() === 's' && (e.ctrlKey || e.metaKey)) {
-                    e.preventDefault();
-                    saveProject();
-                    monacoEditor.evaluateCode(true);
-                }
-                return true;
-            };
-
-            document.onkeyup = function (e) {
-                if (!file.handle || e.which === 0) {
-                    return true;
-                }
-                if (file.content == monacoEditor.getValue()) {
-                    codeContainer.setTitle(file.handle.name);
-                } else {
-                    codeContainer.setTitle('* ' + file.handle.name);
-                }
-                return true;
-            };
+            // Code editor keyboard handlers removed since editor is no longer present
         });
     });
 
@@ -427,8 +390,8 @@ function initialize(projectContent = null) {
                     payload: consoleGolden.getState()
                 });
             }
-
-            monacoEditor.evaluateCode();
+            // Ready for user input - no demo geometry on startup
+            console.log("Cascade Studio ready. Import a STEP, IGES, or STL file to view geometry.");
         }
         // Call the startup if we're ready when the wasm is ready
         startup();
@@ -517,7 +480,7 @@ function addGuiSeparator() {
 
 /* Workaround for Tweakpane errors when tearing down gui during change event callbacks */
 function delayReloadEditor() {
-    setTimeout(() => { monacoEditor.evaluateCode(); }, 0);
+    // No editor to reload in viewport-only mode
 }
 
 async function getNewFileHandle(desc, mime, ext, open = false) {
@@ -550,7 +513,6 @@ async function writeFile(fileHandle, contents) {
 /** This function serializes the Project's current state 
  * into a `.json` file and saves it to the selected location. */
 async function saveProject() {
-    let currentCode = monacoEditor.getValue();
     if (!file.handle) {
         file.handle = await getNewFileHandle(
             "Cascade Studio project files",
@@ -559,12 +521,8 @@ async function saveProject() {
         );
     }
 
-    codeContainer.setState({ code: currentCode.split(/\r\n|\r|\n/) });
-
     writeFile(file.handle, JSON.stringify(myLayout.toConfig(), null, 2)).then(() => {
-        codeContainer.setTitle(file.handle.name);
         console.log("Saved project to " + file.handle.name);
-        file.content = currentCode;
     });
 }
 
