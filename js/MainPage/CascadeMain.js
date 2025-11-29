@@ -584,6 +584,12 @@ function clearExternalFiles() {
         "type": "clearExternalFiles"
     });
     consoleGolden.setState({});
+    // Clear the viewport by removing the main object
+    if (threejsViewport && threejsViewport.mainObject) {
+        threejsViewport.environment.scene.remove(threejsViewport.mainObject);
+        threejsViewport.mainObject = null;
+        threejsViewport.environment.viewDirty = true;
+    }
 }
 
 /** This decodes a base64 and zipped string to the original version of that string */

@@ -164,4 +164,8 @@ function saveShapeSTEP (filename = "CascadeStudioPart.step") {
 messageHandlers["saveShapeSTEP"] = saveShapeSTEP;
 
 /** Removes the externally imported shapes/files from the project. */ 
-messageHandlers["clearExternalFiles"] = () => { externalShapes = {}; };
+messageHandlers["clearExternalFiles"] = () => { 
+    externalShapes = {}; 
+    sceneShapes = [];
+    console.log("Cleared all external files and shapes");
+};
