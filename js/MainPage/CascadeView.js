@@ -185,11 +185,85 @@ var CascadeEnvironment = function (goldenContainer) {
         geometry.setAttribute( 'color', new THREE.Float32BufferAttribute( colors, 3 ) );
         geometry.setAttribute( 'uv' , new THREE.Float32BufferAttribute( uvs, 2 ) );
         geometry.setAttribute( 'uv2' , new THREE.Float32BufferAttribute( uvs, 2 ) );
+        
+        // Add highlight color attribute for per-face highlighting
+        let highlightColors = new Float32Array(vertices.length); // RGB for each vertex
+        for (let i = 0; i < highlightColors.length; i++) {
+          highlightColors[i] = 1.0; // Default white (no tint)
+        }
+        geometry.setAttribute( 'highlightColor', new THREE.Float32BufferAttribute( highlightColors, 3 ) );
+        
         geometry.computeBoundingSphere();
         geometry.computeBoundingBox();
-    let model = new THREE.Mesh(geometry, this.matcapMaterial);
+    
+    // Clone the material and enable vertex colors for face highlighting
+    let faceMaterial = this.matcapMaterial.clone();
+    
+    // Modify the shader to support highlight colors
+    faceMaterial.onBeforeCompile = function(shader) {
+      // Add highlight color attribute to vertex shader
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <common>',
+        `#include <common>
+        attribute vec3 highlightColor;
+        varying vec3 vHighlightColor;`
+      );
+      
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vHighlightColor = highlightColor;`
+      );
+      
+      // Apply highlight color in fragment shader
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vHighlightColor;`
+      );
+      
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        diffuseColor.rgb *= vHighlightColor;`
+      );
+    };
+    
+    let model = new THREE.Mesh(geometry, faceMaterial);
     model.castShadow = true;
     model.name = "Model Faces";
+    model.highlightColors = highlightColors;
+    
+    // Add face highlighting methods similar to edge highlighting
+    model.highlightFaceAtIndex = function(faceIndex) {
+      // Reset all highlights
+      for (let i = 0; i < this.highlightColors.length; i += 3) {
+        this.highlightColors[i] = 1.0;     // R
+        this.highlightColors[i + 1] = 1.0; // G
+        this.highlightColors[i + 2] = 1.0; // B
+      }
+      
+      // Highlight the specific face in green
+      if (faceIndex >= 0) {
+        const colorAttr = this.geometry.attributes.color;
+        for (let i = 0; i < colorAttr.count; i++) {
+          const storedFaceIndex = colorAttr.getX(i);
+          if (storedFaceIndex === faceIndex) {
+            this.highlightColors[i * 3] = 0.0;     // R
+            this.highlightColors[i * 3 + 1] = 1.0; // G (green)
+            this.highlightColors[i * 3 + 2] = 0.0; // B
+          }
+        }
+      }
+      
+      this.geometry.setAttribute('highlightColor', new THREE.Float32BufferAttribute(this.highlightColors, 3));
+      this.geometry.attributes.highlightColor.needsUpdate = true;
+    }.bind(model);
+    
+    model.clearHighlights = function() {
+      this.highlightFaceAtIndex(-1);
+    }.bind(model);
+    
     this.mainObject.add(model);
     //End Adding Triangulated Faces
 
@@ -369,10 +443,23 @@ var CascadeEnvironment = function (goldenContainer) {
 
   /** Set up the the Mouse Move Callback */
   this.mouse = { x: 0, y: 0 };
+  this.selectedObj = null;
+  this.selectedIndex = -1;
+  
   this.goldenContainer.getElement().get(0).addEventListener('mousemove', (event) => {
     this.mouse.x =   ( event.offsetX / this.goldenContainer.width  ) * 2 - 1;
     this.mouse.y = - (event.offsetY / this.goldenContainer.height) * 2 + 1;
   }, false );
+  
+  // Add click handler for selection
+  this.goldenContainer.getElement().get(0).addEventListener('click', (event) => {
+    if (this.highlightedObj && this.highlightedIndex >= 0) {
+      // Store the selection
+      this.selectedObj = this.highlightedObj;
+      this.selectedIndex = this.highlightedIndex;
+      console.log("Selected " + (this.selectedObj.type === "LineSegments" ? "Edge" : "Face") + " Index: " + this.selectedIndex);
+    }
+  }, false);
 
   this.animate = function animatethis() {
     // Don't continue this callback if the View has been destroyed.
@@ -392,29 +479,58 @@ var CascadeEnvironment = function (goldenContainer) {
         let hasColorAttr = intersects[0].object.geometry.attributes.color !== undefined;
         let newIndex = isLine ? intersects[0].object.getEdgeMetadataAtLineIndex(intersects[0].index).localEdgeIndex : 
                                 (hasColorAttr ? intersects[0].object.geometry.attributes.color.getX(intersects[0].face.a) : -1);
+        
         if (this.highlightedObj != intersects[0].object || this.highlightedIndex !== newIndex) {
-          if (this.highlightedObj) {
-            this.highlightedObj.material.color.setHex(this.highlightedObj.currentHex);
-            if (this.highlightedObj && this.highlightedObj.clearHighlights) { this.highlightedObj.clearHighlights(); }
+          // Clear previous hover highlight (but keep selection)
+          if (this.highlightedObj && this.highlightedObj !== this.selectedObj) {
+            if (this.highlightedObj.clearHighlights) { this.highlightedObj.clearHighlights(); }
           }
+          
           this.highlightedObj = intersects[0].object;
-          this.highlightedObj.currentHex = this.highlightedObj.material.color.getHex();
-          this.highlightedObj.material.color.setHex(0xffffff);
           this.highlightedIndex = newIndex;
-          if (isLine) { this.highlightedObj.highlightEdgeAtLineIndex(intersects[0].index); }
+          
+          // Apply hover highlight
+          if (isLine) { 
+            this.highlightedObj.highlightEdgeAtLineIndex(intersects[0].index); 
+          } else if (this.highlightedObj.highlightFaceAtIndex) {
+            this.highlightedObj.highlightFaceAtIndex(newIndex);
+          }
+          
+          // Re-apply selection highlight if it's the selected object
+          if (this.selectedObj === this.highlightedObj && this.selectedIndex >= 0) {
+            if (isLine) {
+              // Find the line index for the selected edge
+              let lineIndex = this.selectedObj.globalEdgeIndices.indexOf(this.selectedIndex);
+              if (lineIndex >= 0) this.selectedObj.highlightEdgeAtLineIndex(lineIndex);
+            } else if (this.selectedObj.highlightFaceAtIndex) {
+              this.selectedObj.highlightFaceAtIndex(this.selectedIndex);
+            }
+          }
+          
           this.environment.viewDirty = true;
         }
 
         let indexHelper = (isLine ? "Edge" : "Face") + " Index: " + this.highlightedIndex;
         this.goldenContainer.getElement().get(0).title = indexHelper;
       } else {
-        if (this.highlightedObj) {
-          this.highlightedObj.material.color.setHex(this.highlightedObj.currentHex);
+        // Mouse not over object - clear hover but keep selection
+        if (this.highlightedObj && this.highlightedObj !== this.selectedObj) {
           if (this.highlightedObj.clearHighlights) { this.highlightedObj.clearHighlights(); }
           this.environment.viewDirty = true;
         }
         
+        // Keep selection visible
+        if (this.selectedObj && this.selectedIndex >= 0) {
+          if (this.selectedObj.type === "LineSegments") {
+            let lineIndex = this.selectedObj.globalEdgeIndices.indexOf(this.selectedIndex);
+            if (lineIndex >= 0) this.selectedObj.highlightEdgeAtLineIndex(lineIndex);
+          } else if (this.selectedObj.highlightFaceAtIndex) {
+            this.selectedObj.highlightFaceAtIndex(this.selectedIndex);
+          }
+        }
+        
         this.highlightedObj = null;
+        this.highlightedIndex = -1;
         this.goldenContainer.getElement().get(0).title = "";
       }
     }
