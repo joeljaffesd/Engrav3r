@@ -260,6 +260,67 @@ var CascadeEnvironment = function (goldenContainer) {
     console.log("Generation Complete!");
   }
 
+  // A callback to render STL meshes directly without OpenCascade
+  messageHandlers["renderSTLMesh"] = ({meshData, sceneOptions}) => {
+    window.workerWorking = false;
+    
+    console.log("Rendering STL mesh directly with Three.js");
+    
+    // Remove old objects
+    this.environment.scene.remove(this.mainObject);
+    
+    // Handle ground plane
+    this.environment.scene.remove(this.groundMesh);
+    if (sceneOptions.groundPlaneVisible) {
+      this.groundMesh = new THREE.Mesh(new THREE.PlaneBufferGeometry(2000, 2000),
+        new THREE.MeshPhongMaterial({
+          color: 0x080808, depthWrite: true, dithering: true,
+          polygonOffset: true,
+          polygonOffsetFactor: 6.0, polygonOffsetUnits: 1.0
+        }));
+      this.groundMesh.position.y = -0.1;
+      this.groundMesh.rotation.x = - Math.PI / 2;
+      this.groundMesh.receiveShadow = true;
+      this.environment.scene.add(this.groundMesh);
+    }
+    
+    // Handle grid
+    this.environment.scene.remove(this.grid);
+    if (sceneOptions.gridVisible) {
+      this.grid = new THREE.GridHelper(2000, 20, 0xcccccc, 0xcccccc);
+      this.grid.position.y = -0.01;
+      this.grid.material.opacity = 0.3;
+      this.grid.material.transparent = true;
+      this.environment.scene.add(this.grid);
+    }
+    
+    // Create main object
+    this.mainObject = new THREE.Group();
+    this.mainObject.name = "stl-mesh";
+    this.mainObject.rotation.x = -Math.PI / 2;
+    
+    // Create geometry from STL data
+    let geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(meshData.vertices, 3));
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(meshData.normals, 3));
+    geometry.computeBoundingSphere();
+    geometry.computeBoundingBox();
+    
+    let model = new THREE.Mesh(geometry, this.matcapMaterial);
+    model.castShadow = true;
+    model.name = "STL Model";
+    this.mainObject.add(model);
+    
+    // Expand fog distance
+    this.boundingBox = new THREE.Box3().setFromObject(this.mainObject);
+    this.fogDist = Math.max(this.fogDist, this.boundingBox.min.distanceTo(this.boundingBox.max) * 1.5);
+    this.environment.scene.fog = new THREE.Fog(this.environment.backgroundColor, this.fogDist, this.fogDist + 400);
+    
+    this.environment.scene.add(this.mainObject);
+    this.environment.viewDirty = true;
+    console.log("STL Mesh Rendering Complete!");
+  }
+
   /** Save the current shape to .stl */
   this.saveShapeSTEP = () => {
     // Ask the worker thread for a STEP file of the current space
@@ -327,8 +388,10 @@ var CascadeEnvironment = function (goldenContainer) {
       let intersects = this.raycaster.intersectObjects(this.mainObject.children);
       if (this.environment.controls.state < 0 && intersects.length > 0) {
         let isLine = intersects[0].object.type === "LineSegments";
+        // Check if color attribute exists (won't exist for STL meshes)
+        let hasColorAttr = intersects[0].object.geometry.attributes.color !== undefined;
         let newIndex = isLine ? intersects[0].object.getEdgeMetadataAtLineIndex(intersects[0].index).localEdgeIndex : 
-                                intersects[0].object.geometry.attributes.color.getX(intersects[0].face.a);
+                                (hasColorAttr ? intersects[0].object.geometry.attributes.color.getX(intersects[0].face.a) : -1);
         if (this.highlightedObj != intersects[0].object || this.highlightedIndex !== newIndex) {
           if (this.highlightedObj) {
             this.highlightedObj.material.color.setHex(this.highlightedObj.currentHex);

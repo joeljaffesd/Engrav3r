@@ -335,17 +335,7 @@ function initialize(projectContent = null) {
                 consoleContainer.appendChild(newline);
                 consoleContainer.parentElement.scrollTop = consoleContainer.parentElement.scrollHeight;
 
-                // Highlight the error'd code in the editor
-                if (!errorObj || !(errorObj.stack.includes("wasm-function"))) {
-                    monaco.editor.setModelMarkers(monacoEditor.getModel(), 'test', [{
-                        startLineNumber: line,
-                        startColumn: colno,
-                        endLineNumber: line,
-                        endColumn: 1000,
-                        message: JSON.stringify(err, getCircularReplacer()),
-                        severity: monaco.MarkerSeverity.Error
-                    }]);
-                }
+                // Error highlighting removed since code editor is not present
             };
 
             // If we've received a progress update from the Worker Thread, append it to our previous message

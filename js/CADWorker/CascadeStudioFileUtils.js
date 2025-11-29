@@ -6,7 +6,10 @@ function loadPrexistingExternalFiles(externalFileDict) {
   console.log("Loading Pre-Existing external files...");
   for (let key in externalFileDict) {
     if (key.includes(".stl")) {
-        importSTL       (key, externalFileDict[key].content);
+        let fileData = externalFileDict[key];
+        let isBinary = fileData.isBinary || false;
+        let content = isBinary ? Uint8Array.from(atob(fileData.content), c => c.charCodeAt(0)) : fileData.content;
+        importSTL(key, content, isBinary);
     } else {
         importSTEPorIGES(key, externalFileDict[key].content);
     }
@@ -14,10 +17,40 @@ function loadPrexistingExternalFiles(externalFileDict) {
 }
 messageHandlers["loadPrexistingExternalFiles"] = loadPrexistingExternalFiles;
 
-/** This function synchronously reads the text contents of a file. */
+/** This function reads a file, detecting if it's binary or text */
 const loadFileSync = async (file) => {
   return new Promise((resolve, reject) => {
-    resolve(new FileReaderSync().readAsText(file));
+    try {
+      const reader = new FileReaderSync();
+      // For STL files, check if binary or ASCII
+      if (file.name.toLowerCase().includes('.stl')) {
+        // Read as ArrayBuffer to check header
+        const buffer = reader.readAsArrayBuffer(file);
+        const view = new Uint8Array(buffer);
+        
+        console.log("STL file size: " + buffer.byteLength + " bytes");
+        
+        // Check if it's ASCII STL (starts with "solid")
+        const header = String.fromCharCode.apply(null, view.slice(0, 5));
+        console.log("STL header: " + header);
+        
+        if (header === 'solid') {
+          // ASCII STL - read as text
+          console.log("Detected ASCII STL");
+          resolve({ data: new FileReaderSync().readAsText(file), isBinary: false });
+        } else {
+          // Binary STL
+          console.log("Detected Binary STL");
+          resolve({ data: view, isBinary: true });
+        }
+      } else {
+        // STEP/IGES files are always text
+        resolve({ data: reader.readAsText(file), isBinary: false });
+      }
+    } catch (e) {
+      console.error("Error reading file: ", e);
+      reject(e);
+    }
   });
 }
 
@@ -29,14 +62,20 @@ function loadFiles(files) {
   let loadedCount = 0;
   
   for (let i = 0; i < files.length; i++) {
-    loadFileSync(files[i]).then(async (fileText) => {
+    loadFileSync(files[i]).then(async (fileData) => {
       let fileName = files[i].name;
       let importedShape = null;
       
-      if (fileName.toLowerCase().includes(".stl")) {
-        importedShape = importSTL(fileName, fileText);
-      } else {
-        importedShape = importSTEPorIGES(fileName, fileText);
+      console.log("Processing file: " + fileName);
+      
+      try {
+        if (fileName.toLowerCase().includes(".stl")) {
+          importedShape = importSTL(fileName, fileData.data, fileData.isBinary);
+        } else {
+          importedShape = importSTEPorIGES(fileName, fileData.data);
+        }
+      } catch (e) {
+        console.error("Exception importing " + fileName + ": ", e);
       }
       
       // Add the shape to the scene if import was successful
@@ -47,7 +86,25 @@ function loadFiles(files) {
         console.error("Failed to import " + fileName);
       }
       
-      extFiles[fileName] = { content: fileText };
+      // Store as text or base64 for serialization
+      // For large binary files, chunk the conversion to avoid stack overflow
+      let content;
+      if (fileData.isBinary) {
+        const chunkSize = 8192;
+        let base64 = '';
+        for (let i = 0; i < fileData.data.length; i += chunkSize) {
+          const chunk = fileData.data.slice(i, i + chunkSize);
+          base64 += String.fromCharCode.apply(null, chunk);
+        }
+        content = btoa(base64);
+      } else {
+        content = fileData.data;
+      }
+      
+      extFiles[fileName] = { 
+        content: content,
+        isBinary: fileData.isBinary
+      };
       loadedCount++;
       
       // When all files are loaded, render them
@@ -55,11 +112,22 @@ function loadFiles(files) {
         console.log("All files loaded. sceneShapes.length = " + sceneShapes.length);
         if (sceneShapes.length > 0) {
           console.log("Imports complete, rendering shapes now...");
-          // Ensure GUIState exists and has default values
-          let meshRes = (GUIState && GUIState['MeshRes']) || 0.1;
-          let sceneOptions = GUIState || { groundPlaneVisible: true, gridVisible: true };
-          let response = messageHandlers["combineAndRenderShapes"]({ maxDeviation: meshRes, sceneOptions: sceneOptions });
-          postMessage({ "type": "combineAndRenderShapes", payload: response });
+          
+          // Check if we have any STL meshes that bypass OpenCascade
+          const hasSTLMeshes = sceneShapes.some(shape => shape && shape.type === 'STL_MESH');
+          
+          if (hasSTLMeshes && sceneShapes.length === 1 && sceneShapes[0].type === 'STL_MESH') {
+            // Direct STL mesh rendering
+            console.log("Rendering STL mesh directly");
+            let sceneOptions = GUIState || { groundPlaneVisible: true, gridVisible: true };
+            postMessage({ "type": "renderSTLMesh", payload: { meshData: sceneShapes[0].meshData, sceneOptions: sceneOptions } });
+          } else {
+            // OpenCascade shape rendering
+            let meshRes = (GUIState && GUIState['MeshRes']) || 0.1;
+            let sceneOptions = GUIState || { groundPlaneVisible: true, gridVisible: true };
+            let response = messageHandlers["combineAndRenderShapes"]({ maxDeviation: meshRes, sceneOptions: sceneOptions });
+            postMessage({ "type": "combineAndRenderShapes", payload: response });
+          }
         } else {
           console.error("No shapes to render!");
         }
@@ -105,35 +173,76 @@ function importSTEPorIGES(fileName, fileText) {
   }
 }
 
-/** This function parses the contents of an ASCII .STL File as a Shape 
- * into the `externalShapes` dictionary. */
-function importSTL(fileName, fileText) {
-  // Writes the uploaded file to Emscripten's Virtual Filesystem
-  oc.FS.createDataFile("/", fileName, fileText, true, true);
-
-  // Choose the correct OpenCascade file parsers to read the STL file
-  var reader    = new oc.StlAPI_Reader();
-  let readShape = new oc.TopoDS_Shape ();
-
-  if (reader.Read(readShape, fileName)) {
-    console.log(fileName + " loaded successfully!     Converting to OCC now...");
+/** This function converts binary STL directly to Three.js mesh data 
+ * bypassing OpenCascade entirely to avoid WASM issues */
+function binarySTLtoThreeJSMesh(uint8Array) {
+  try {
+    console.log("Converting binary STL directly to Three.js mesh...");
     
-    // Convert Shell to Solid as is expected
-    let solidSTL = new oc.BRepBuilderAPI_MakeSolid();
-    solidSTL.Add(new oc.TopoDS_Shape(readShape));
+    const dataView = new DataView(uint8Array.buffer);
+    const numTriangles = dataView.getUint32(80, true);
+    console.log("Number of triangles: " + numTriangles);
+    
+    // Create flat arrays for Three.js BufferGeometry
+    const vertices = [];
+    const normals = [];
+    
+    let offset = 84;
+    
+    for (let i = 0; i < numTriangles; i++) {
+      // Read normal
+      const nx = dataView.getFloat32(offset, true);
+      const ny = dataView.getFloat32(offset + 4, true);
+      const nz = dataView.getFloat32(offset + 8, true);
+      
+      // Read 3 vertices
+      for (let v = 0; v < 3; v++) {
+        const vOffset = offset + 12 + (v * 12);
+        vertices.push(
+          dataView.getFloat32(vOffset, true),
+          dataView.getFloat32(vOffset + 4, true),
+          dataView.getFloat32(vOffset + 8, true)
+        );
+        // Use the same normal for all 3 vertices
+        normals.push(nx, ny, nz);
+      }
+      
+      offset += 50;
+    }
+    
+    console.log("Mesh conversion complete. Vertices: " + (vertices.length / 3));
+    return { vertices: vertices, normals: normals };
+  } catch (e) {
+    console.error("Error converting binary STL to mesh:", e);
+    throw e;
+  }
+}
 
-    // Add to the externalShapes dictionary
-    externalShapes[fileName] = new oc.TopoDS_Shape(solidSTL.Solid());
-    externalShapes[fileName].hash = stringToHash(fileName);
-    console.log("Shape Import complete! Use sceneShapes.push(externalShapes['" + fileName + "']); to see it!");
+/** This function parses the contents of an ASCII or Binary .STL File
+ * and directly returns mesh data for Three.js rendering */
+function importSTL(fileName, fileData, isBinary = false) {
+  try {
+    console.log("importSTL called for: " + fileName + ", isBinary: " + isBinary);
+    console.log("fileData type: " + (fileData.constructor.name));
     
-    // Remove the file when we're done (otherwise we run into errors on reupload)
-    oc.FS.unlink("/" + fileName);
-    
-    return externalShapes[fileName];
-  } else {
-    console.log("Something in OCCT went wrong trying to read " + fileName + ".  \n" +
-      "Cascade Studio only imports small ASCII stl files for now!");
+    // For STL files, bypass OpenCascade and create Three.js mesh directly
+    if (isBinary) {
+      const meshData = binarySTLtoThreeJSMesh(fileData);
+      // Store as a special "STL mesh" object
+      externalShapes[fileName] = {
+        type: 'STL_MESH',
+        meshData: meshData,
+        hash: stringToHash(fileName)
+      };
+      console.log("STL mesh stored. Ready to render.");
+      return externalShapes[fileName];
+    } else {
+      // ASCII STL - for now, show error message
+      console.error("ASCII STL import not yet implemented in direct mode. Please convert to binary STL.");
+      return null;
+    }
+  } catch (e) {
+    console.error("Exception in importSTL for " + fileName + ":", e);
     return null;
   }
 }
