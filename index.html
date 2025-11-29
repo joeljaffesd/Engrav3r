@@ -3,6 +3,7 @@
     <head>
         <title>Cascade Studio</title>
         <meta http-equiv="Content-Type" content="text/html; charset=utf-8"/>
+        <meta http-equiv="Permissions-Policy" content="unload=()"/>
         <meta name="application-name"   content="Cascade Studio">
         <meta name="description"        content="A Full Live-Scripted CAD Kernel in the Browser">
         <meta name="keywords"           content="SCAD, OpenSCAD, CAD, OpenCascade, Scripting">
@@ -52,6 +53,19 @@
         <script type="text/javascript" src="./node_modules/tweakpane/dist/tweakpane.min.js"></script>
 
         <script type="text/javascript" src="./node_modules/jquery/dist/jquery.min.js"></script>
+        <script>
+            // Suppress the unload event warning from GoldenLayout/jQuery
+            (function() {
+                var originalOn = $.fn.on;
+                $.fn.on = function(events) {
+                    if (typeof events === 'string' && events.indexOf('unload') !== -1) {
+                        events = events.replace(/\bunload\b/g, '');
+                        if (!events.trim()) return this;
+                    }
+                    return originalOn.apply(this, arguments);
+                };
+            })();
+        </script>
         <script type="text/javascript" src="./node_modules/golden-layout/dist/goldenlayout.min.js"></script>
         <link type="text/css" rel="stylesheet" href="./node_modules/golden-layout/src/css/goldenlayout-base.css" />
         <link type="text/css" rel="stylesheet" href="./node_modules/golden-layout/src/css/goldenlayout-dark-theme.css" />
