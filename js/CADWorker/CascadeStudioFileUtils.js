@@ -43,7 +43,7 @@ function loadFiles(files) {
       if (i === files.length - 1) {
         if (lastImportedShape) {
           console.log("Imports complete, rendering shapes now...");
-          let response = messageHandlers["combineAndRenderShapes"]({ maxDeviation: GUIState['MeshRes'] || 0.1 });
+          let response = messageHandlers["combineAndRenderShapes"]({ maxDeviation: GUIState['MeshRes'] || 0.1, sceneOptions: GUIState });
           postMessage({ "type": "combineAndRenderShapes", payload: response });
         }
       }
