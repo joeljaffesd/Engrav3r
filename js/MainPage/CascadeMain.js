@@ -387,12 +387,20 @@ function initialize(projectContent = null) {
     // callback to start the model evaluation when the CAD is ready.
     messageHandlers["startupCallback"] = () => {
         startup = function () {
+            // Try to restore geometry from localStorage first
+            let curState = loadGeometryFromLocalStorage();
+            
+            // If no localStorage data, try to get from consoleGolden state
+            if (!curState) {
+                curState = consoleGolden.getState();
+            }
+            
             // Reimport any previously imported STEP/IGES Files
-            let curState = consoleGolden.getState();
             if (curState && Object.keys(curState).length > 0) {
+                console.log("Reloading geometry...");
                 cascadeStudioWorker.postMessage({
                     "type": "loadPrexistingExternalFiles",
-                    payload: consoleGolden.getState()
+                    payload: curState
                 });
             }
             // Ready for user input - no demo geometry on startup
@@ -581,6 +589,9 @@ function loadFiles(fileElementID = "files") {
         //console.log(extFiles);
         consoleGolden.setState(extFiles);
         
+        // Save to localStorage
+        saveGeometryToLocalStorage(extFiles);
+        
         // Reset the file input value so the same file can be uploaded again
         fileInput.value = '';
     };
@@ -593,16 +604,66 @@ function clearExternalFiles() {
         "type": "clearExternalFiles"
     });
     consoleGolden.setState({});
+    
+    // Clear from localStorage
+    clearGeometryFromLocalStorage();
+    
     // Clear the viewport by removing the main object
     if (threejsViewport && threejsViewport.mainObject) {
         threejsViewport.environment.scene.remove(threejsViewport.mainObject);
         threejsViewport.mainObject = null;
         threejsViewport.environment.viewDirty = true;
+        
+        // Clear engraving overlays
+        threejsViewport.engravingFaceOverlay = null;
+        threejsViewport.engravingImageOverlay = null;
+        threejsViewport.engravingFaceData = null;
+        threejsViewport.engravingSelectedFaceIndex = -1;
     }
     // Reset the file input value so files can be re-uploaded
     const fileInput = document.getElementById('files');
     if (fileInput) {
         fileInput.value = '';
+    }
+}
+
+/**
+ * Save loaded geometry to localStorage
+ */
+function saveGeometryToLocalStorage(extFiles) {
+    try {
+        localStorage.setItem('engrav3r_geometry', JSON.stringify(extFiles));
+        console.log("✓ Geometry saved to localStorage");
+    } catch (e) {
+        console.warn("Failed to save geometry to localStorage:", e);
+    }
+}
+
+/**
+ * Load geometry from localStorage
+ */
+function loadGeometryFromLocalStorage() {
+    try {
+        const stored = localStorage.getItem('engrav3r_geometry');
+        if (stored) {
+            console.log("✓ Restoring geometry from localStorage");
+            return JSON.parse(stored);
+        }
+    } catch (e) {
+        console.warn("Failed to load geometry from localStorage:", e);
+    }
+    return null;
+}
+
+/**
+ * Clear geometry from localStorage
+ */
+function clearGeometryFromLocalStorage() {
+    try {
+        localStorage.removeItem('engrav3r_geometry');
+        console.log("✓ Geometry removed from localStorage");
+    } catch (e) {
+        console.warn("Failed to clear geometry from localStorage:", e);
     }
 }
 

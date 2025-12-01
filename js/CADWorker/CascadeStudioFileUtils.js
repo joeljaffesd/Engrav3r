@@ -4,15 +4,46 @@
  * current project into the `externalFiles` dictionary upon startup.*/
 function loadPrexistingExternalFiles(externalFileDict) {
   console.log("Loading Pre-Existing external files...");
+  sceneShapes = []; // Reset scene shapes
+  
   for (let key in externalFileDict) {
     if (key.includes(".stl")) {
         let fileData = externalFileDict[key];
         let isBinary = fileData.isBinary || false;
         let content = isBinary ? Uint8Array.from(atob(fileData.content), c => c.charCodeAt(0)) : fileData.content;
-        importSTL(key, content, isBinary);
+        let shape = importSTL(key, content, isBinary);
+        if (shape) {
+          sceneShapes.push(shape);
+        }
     } else {
-        importSTEPorIGES(key, externalFileDict[key].content);
+        let shape = importSTEPorIGES(key, externalFileDict[key].content);
+        if (shape) {
+          sceneShapes.push(shape);
+        }
     }
+  }
+  
+  // Render the loaded shapes
+  if (sceneShapes.length > 0) {
+    console.log("Pre-existing files loaded. Rendering " + sceneShapes.length + " shapes...");
+    
+    // Check if we have any STL meshes that bypass OpenCascade
+    const hasSTLMeshes = sceneShapes.some(shape => shape && shape.type === 'STL_MESH');
+    
+    if (hasSTLMeshes && sceneShapes.length === 1 && sceneShapes[0].type === 'STL_MESH') {
+      // Direct STL mesh rendering
+      console.log("Rendering STL mesh directly");
+      let sceneOptions = GUIState || { groundPlaneVisible: true, gridVisible: true };
+      postMessage({ "type": "renderSTLMesh", payload: { meshData: sceneShapes[0].meshData, sceneOptions: sceneOptions } });
+    } else {
+      // OpenCascade shape rendering
+      let meshRes = (GUIState && GUIState['MeshRes']) || 0.1;
+      let sceneOptions = GUIState || { groundPlaneVisible: true, gridVisible: true };
+      let response = messageHandlers["combineAndRenderShapes"]({ maxDeviation: meshRes, sceneOptions: sceneOptions });
+      postMessage({ "type": "combineAndRenderShapes", payload: response });
+    }
+  } else {
+    console.warn("No pre-existing files to load");
   }
 }
 messageHandlers["loadPrexistingExternalFiles"] = loadPrexistingExternalFiles;
