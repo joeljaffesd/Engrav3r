@@ -568,7 +568,8 @@ const loadProject = async () => {
 function loadFiles(fileElementID = "files") {
     // Ask the worker thread to load these files... 
     // I can already feel this not working...
-    let files = document.getElementById(fileElementID).files;
+    let fileInput = document.getElementById(fileElementID);
+    let files = fileInput.files;
     cascadeStudioWorker.postMessage({
         "type": "loadFiles",
         "payload": files
@@ -579,6 +580,9 @@ function loadFiles(fileElementID = "files") {
         console.log("Storing loaded files!");
         //console.log(extFiles);
         consoleGolden.setState(extFiles);
+        
+        // Reset the file input value so the same file can be uploaded again
+        fileInput.value = '';
     };
 }
 
@@ -594,6 +598,11 @@ function clearExternalFiles() {
         threejsViewport.environment.scene.remove(threejsViewport.mainObject);
         threejsViewport.mainObject = null;
         threejsViewport.environment.viewDirty = true;
+    }
+    // Reset the file input value so files can be re-uploaded
+    const fileInput = document.getElementById('files');
+    if (fileInput) {
+        fileInput.value = '';
     }
 }
 
