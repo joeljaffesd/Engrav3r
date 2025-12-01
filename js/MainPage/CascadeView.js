@@ -117,6 +117,19 @@ var CascadeEnvironment = function (goldenContainer) {
     window.workerWorking = false;     // Untick this flag to allow Evaluations again
     if (!facelist) { return;}  // Do nothing if the results are null
 
+    // Clear engraving overlay when loading new model
+    if (this.engravingFaceOverlay) {
+      this.mainObject.remove(this.engravingFaceOverlay);
+      this.engravingFaceOverlay = null;
+      this.engravingSelectedFaceIndex = -1;
+      
+      // Hide the indicator
+      const indicator = document.getElementById('engravingIndicator');
+      if (indicator) {
+        indicator.classList.remove('visible');
+      }
+    }
+
     // The old mainObject is dead!  Long live the mainObject!
     this.environment.scene.remove(this.mainObject);
 
@@ -375,14 +388,127 @@ var CascadeEnvironment = function (goldenContainer) {
     
     // Create geometry from STL data
     let geometry = new THREE.BufferGeometry();
+    console.log(`Loading STL with ${meshData.vertices.length / 3} vertices and ${meshData.vertices.length / 9} triangles...`);
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(meshData.vertices, 3));
     geometry.setAttribute('normal', new THREE.Float32BufferAttribute(meshData.normals, 3));
     geometry.computeBoundingSphere();
     geometry.computeBoundingBox();
     
+    // Perform planar face detection in worker thread to avoid UI freeze
+    console.log("► Detecting planar faces in STL mesh (in worker thread)...");
+    
+    const faceDetectionWorker = new Worker('./js/CADWorker/STLFaceDetectionWorker.js');
+    
+    faceDetectionWorker.onmessage = (event) => {
+      const { type, step, details, faces, faceIds } = event.data;
+      
+      if (type === 'progress') {
+        console.log(`  • ${step}${details ? ': ' + details : ''}`);
+      } else if (type === 'complete') {
+        console.log(`✓ Face detection complete: ${faces.length} planar faces detected`);
+        faceDetectionWorker.terminate();
+        
+        // Add face IDs to geometry
+        const colors = new Float32Array(faceIds.length * 3);
+        for (let i = 0; i < faceIds.length; i++) {
+          colors[i * 3] = faceIds[i];
+          colors[i * 3 + 1] = 0;
+          colors[i * 3 + 2] = 0;
+        }
+        geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+        
+        this.completeSTLRendering(geometry, meshData, sceneOptions, faces.length);
+      }
+    };
+    
+    // Transfer data to worker
+    faceDetectionWorker.postMessage({
+      vertices: meshData.vertices,
+      normals: meshData.normals
+    });
+  }
+
+  /**
+   * Complete STL rendering after face detection is done
+   */
+  this.completeSTLRendering = (geometry, meshData, sceneOptions, numDetectedFaces) => {
     let model = new THREE.Mesh(geometry, this.matcapMaterial);
     model.castShadow = true;
     model.name = "STL Model";
+    
+    // Add face highlighting methods (same as STEP files)
+    let highlightColors = new Float32Array(meshData.vertices.length); // RGB for each vertex
+    for (let i = 0; i < highlightColors.length; i++) {
+      highlightColors[i] = 1.0; // Default white (no tint)
+    }
+    geometry.setAttribute('highlightColor', new THREE.Float32BufferAttribute(highlightColors, 3));
+    
+    // Clone the material and enable vertex colors for face highlighting
+    let faceMaterial = this.matcapMaterial.clone();
+    
+    // Modify the shader to support highlight colors
+    faceMaterial.onBeforeCompile = function(shader) {
+      // Add highlight color attribute to vertex shader
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <common>',
+        `#include <common>
+        attribute vec3 highlightColor;
+        varying vec3 vHighlightColor;`
+      );
+      
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vHighlightColor = highlightColor;`
+      );
+      
+      // Apply highlight color in fragment shader
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vHighlightColor;`
+      );
+      
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        diffuseColor.rgb *= vHighlightColor;`
+      );
+    };
+    
+    model.material = faceMaterial;
+    model.highlightColors = highlightColors;
+    
+    // Add face highlighting methods
+    model.highlightFaceAtIndex = function(faceIndex) {
+      // Reset all highlights
+      for (let i = 0; i < this.highlightColors.length; i += 3) {
+        this.highlightColors[i] = 1.0;     // R
+        this.highlightColors[i + 1] = 1.0; // G
+        this.highlightColors[i + 2] = 1.0; // B
+      }
+      
+      // Highlight the specific face in green
+      if (faceIndex >= 0) {
+        const colorAttr = this.geometry.attributes.color;
+        for (let i = 0; i < colorAttr.count; i++) {
+          const storedFaceIndex = colorAttr.getX(i);
+          if (storedFaceIndex === faceIndex) {
+            this.highlightColors[i * 3] = 0.0;     // R
+            this.highlightColors[i * 3 + 1] = 1.0; // G (green)
+            this.highlightColors[i * 3 + 2] = 0.0; // B
+          }
+        }
+      }
+      
+      this.geometry.setAttribute('highlightColor', new THREE.Float32BufferAttribute(this.highlightColors, 3));
+      this.geometry.attributes.highlightColor.needsUpdate = true;
+    }.bind(model);
+    
+    model.clearHighlights = function() {
+      this.highlightFaceAtIndex(-1);
+    }.bind(model);
+    
     this.mainObject.add(model);
     
     // Expand fog distance
@@ -392,7 +518,8 @@ var CascadeEnvironment = function (goldenContainer) {
     
     this.environment.scene.add(this.mainObject);
     this.environment.viewDirty = true;
-    console.log("STL Mesh Rendering Complete!");
+    console.log("✓ STL Mesh Rendering Complete!");
+    console.log(`  Ready for face-based selection (${numDetectedFaces} faces available for engraving)`);
   }
 
   /** Save the current shape to .stl */
@@ -445,6 +572,9 @@ var CascadeEnvironment = function (goldenContainer) {
   this.mouse = { x: 0, y: 0 };
   this.selectedObj = null;
   this.selectedIndex = -1;
+  this.engravingMode = false;
+  this.engravingSelectedFaceIndex = -1;
+  this.engravingFaceOverlay = null;
   
   this.goldenContainer.getElement().get(0).addEventListener('mousemove', (event) => {
     this.mouse.x =   ( event.offsetX / this.goldenContainer.width  ) * 2 - 1;
@@ -453,11 +583,166 @@ var CascadeEnvironment = function (goldenContainer) {
   
   // Add click handler for selection
   this.goldenContainer.getElement().get(0).addEventListener('click', (event) => {
-    if (this.highlightedObj && this.highlightedIndex >= 0) {
-      // Store the selection
-      this.selectedObj = this.highlightedObj;
-      this.selectedIndex = this.highlightedIndex;
-      console.log("Selected " + (this.selectedObj.type === "LineSegments" ? "Edge" : "Face") + " Index: " + this.selectedIndex);
+    // Handle engraving mode
+    if (this.engravingMode) {
+      // Perform raycasting at click position to detect face
+      this.raycaster.setFromCamera(this.mouse, this.environment.camera);
+      let intersects = this.raycaster.intersectObjects(this.mainObject.children);
+      
+      console.log("Click detected in engraving mode. Intersects:", intersects.length);
+      
+      if (intersects.length > 0) {
+        let clickedObj = intersects[0].object;
+        console.log("Clicked object type:", clickedObj.type);
+        
+        if (clickedObj.type !== "LineSegments") {
+          // Get face index
+          let hasColorAttr = clickedObj.geometry.attributes.color !== undefined;
+          let faceIndex = hasColorAttr ? 
+            clickedObj.geometry.attributes.color.getX(intersects[0].face.a) : 
+            intersects[0].faceIndex;
+          
+          console.log("Face index:", faceIndex, "hasColorAttr:", hasColorAttr);
+          
+          if (faceIndex !== undefined && faceIndex !== null) {
+            // Store the engraving face selection
+            this.engravingSelectedFaceIndex = faceIndex;
+            console.log("Selected Face " + this.engravingSelectedFaceIndex + " for engraving.");
+            
+            // Remove previous overlay if it exists
+            if (this.engravingFaceOverlay) {
+              this.mainObject.remove(this.engravingFaceOverlay);
+              this.engravingFaceOverlay = null;
+            }
+            
+            // Create visual overlay for the selected face
+            // For STEP files with color attribute, collect ALL triangles with the same face index
+            const geometry = clickedObj.geometry;
+            const positions = geometry.attributes.position;
+            const colorAttr = geometry.attributes.color;
+            
+            let overlayVertices = [];
+            
+            if (hasColorAttr && colorAttr) {
+              // STEP file: collect all triangles that belong to this face
+              const indices = geometry.index ? geometry.index.array : null;
+              const numTriangles = indices ? indices.length / 3 : positions.count / 3;
+              
+              for (let i = 0; i < numTriangles; i++) {
+                const idx = indices ? i * 3 : i * 3;
+                const a = indices ? indices[idx] : idx;
+                const b = indices ? indices[idx + 1] : idx + 1;
+                const c = indices ? indices[idx + 2] : idx + 2;
+                
+                // Check if this triangle belongs to the selected face
+                const faceIdxA = colorAttr.getX(a);
+                
+                if (faceIdxA === faceIndex) {
+                  // Add this triangle to the overlay
+                  const v1 = new THREE.Vector3().fromBufferAttribute(positions, a);
+                  const v2 = new THREE.Vector3().fromBufferAttribute(positions, b);
+                  const v3 = new THREE.Vector3().fromBufferAttribute(positions, c);
+                  
+                  overlayVertices.push(v1.x, v1.y, v1.z);
+                  overlayVertices.push(v2.x, v2.y, v2.z);
+                  overlayVertices.push(v3.x, v3.y, v3.z);
+                }
+              }
+            } else {
+              // STL file: just highlight the single clicked triangle
+              const face = intersects[0].face;
+              const v1 = new THREE.Vector3().fromBufferAttribute(positions, face.a);
+              const v2 = new THREE.Vector3().fromBufferAttribute(positions, face.b);
+              const v3 = new THREE.Vector3().fromBufferAttribute(positions, face.c);
+              
+              overlayVertices.push(v1.x, v1.y, v1.z);
+              overlayVertices.push(v2.x, v2.y, v2.z);
+              overlayVertices.push(v3.x, v3.y, v3.z);
+            }
+            
+            if (overlayVertices.length > 0) {
+              // Create overlay geometry from collected vertices
+              const overlayGeometry = new THREE.BufferGeometry();
+              overlayGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(overlayVertices), 3));
+              overlayGeometry.computeVertexNormals();
+              
+              // Create semi-transparent blue material for the overlay
+              const overlayMaterial = new THREE.MeshBasicMaterial({
+                color: 0x4488ff,
+                transparent: true,
+                opacity: 0.5,
+                side: THREE.DoubleSide,
+                depthTest: true,
+                depthWrite: false
+              });
+              
+              this.engravingFaceOverlay = new THREE.Mesh(overlayGeometry, overlayMaterial);
+              this.engravingFaceOverlay.name = "Engraving Face Selection";
+              
+              // Offset slightly along the average normal to prevent z-fighting
+              const avgNormal = new THREE.Vector3();
+              if (intersects[0].face) {
+                avgNormal.copy(intersects[0].face.normal);
+              }
+              this.engravingFaceOverlay.position.copy(avgNormal.multiplyScalar(0.01));
+              
+              this.mainObject.add(this.engravingFaceOverlay);
+            }
+            
+            // Also highlight using the existing method for STEP files
+            if (clickedObj.highlightFaceAtIndex && clickedObj.highlightColors) {
+              const colorAttr = clickedObj.geometry.attributes.color;
+              if (colorAttr) {
+                for (let i = 0; i < colorAttr.count; i++) {
+                  const storedFaceIndex = colorAttr.getX(i);
+                  if (storedFaceIndex === this.engravingSelectedFaceIndex) {
+                    clickedObj.highlightColors[i * 3] = 0.3;     // R
+                    clickedObj.highlightColors[i * 3 + 1] = 0.5; // G
+                    clickedObj.highlightColors[i * 3 + 2] = 1.0; // B (blue)
+                  }
+                }
+                clickedObj.geometry.setAttribute('highlightColor', new THREE.Float32BufferAttribute(clickedObj.highlightColors, 3));
+                clickedObj.geometry.attributes.highlightColor.needsUpdate = true;
+              }
+            }
+            this.environment.viewDirty = true;
+            
+            // Disable engraving mode after selection
+            this.engravingMode = false;
+            document.getElementById('engravingButton').classList.remove('active');
+            
+            // Hide instructions and restore cursor
+            const instructions = document.getElementById('engravingInstructions');
+            if (instructions) instructions.classList.remove('visible');
+            const viewport = this.goldenContainer.getElement().get(0);
+            viewport.classList.remove('engraving-cursor');
+            
+            // Show the engraving indicator
+            const indicator = document.getElementById('engravingIndicator');
+            const infoElement = document.getElementById('engravingInfo');
+            if (indicator && infoElement) {
+              infoElement.textContent = 'Face Index: ' + this.engravingSelectedFaceIndex;
+              indicator.classList.add('visible');
+            }
+            
+            console.log("Face selected. You can now proceed with image engraving on this face.");
+          } else {
+            console.log("Face index is invalid:", faceIndex);
+          }
+        } else {
+          console.log("Please select a face, not an edge.");
+        }
+      } else {
+        console.log("No face detected. Please click on a planar face.");
+      }
+    } else {
+      // Normal selection mode
+      if (this.highlightedObj && this.highlightedIndex >= 0) {
+        // Store the selection
+        this.selectedObj = this.highlightedObj;
+        this.selectedIndex = this.highlightedIndex;
+        console.log("Selected " + (this.selectedObj.type === "LineSegments" ? "Edge" : "Face") + " Index: " + this.selectedIndex);
+      }
     }
   }, false);
 
@@ -477,8 +762,9 @@ var CascadeEnvironment = function (goldenContainer) {
         let isLine = intersects[0].object.type === "LineSegments";
         // Check if color attribute exists (won't exist for STL meshes)
         let hasColorAttr = intersects[0].object.geometry.attributes.color !== undefined;
+        // For faces: use color attribute if available (STEP files), otherwise use face index (STL files)
         let newIndex = isLine ? intersects[0].object.getEdgeMetadataAtLineIndex(intersects[0].index).localEdgeIndex : 
-                                (hasColorAttr ? intersects[0].object.geometry.attributes.color.getX(intersects[0].face.a) : -1);
+                                (hasColorAttr ? intersects[0].object.geometry.attributes.color.getX(intersects[0].face.a) : intersects[0].faceIndex);
         
         if (this.highlightedObj != intersects[0].object || this.highlightedIndex !== newIndex) {
           // Clear previous hover highlight (but keep selection)

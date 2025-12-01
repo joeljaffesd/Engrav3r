@@ -73,6 +73,7 @@
 
         <script type="text/javascript" src="./node_modules/rawflate/rawdeflate.js"></script>
         <script type="text/javascript" src="./node_modules/rawflate/rawinflate.js"></script>
+        <script type="text/javascript" src="./js/MainPage/PlanarFaceDetector.js"></script>
         <script type="text/javascript" src="./js/MainPage/CascadeViewHandles.js"></script>
         <script type="text/javascript" src="./js/MainPage/CascadeView.js"></script>
     </head>
@@ -90,6 +91,7 @@
                 <input id="files" name="files" type="file" accept=".iges,.step,.igs,.stp,.stl" multiple style="display:none;" oninput="loadFiles();"/>
             </label>
             <a href="#" title="Clears the external step/iges/stl files stored in the project." onmouseup="clearExternalFiles();">Clear Imported Files</a>
+            <a id="engravingButton" href="#" title="Engrave an image onto a planar face" onmouseup="startEngravingMode();">Engrave Image</a>
         </div>
         <div id="appbody" style="height:auto">
             <link data-name="vs/editor/editor.main" rel="stylesheet" href="./node_modules/monaco-editor/min/vs/editor/editor.main.css">

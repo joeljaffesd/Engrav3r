@@ -63,3 +63,83 @@
 .tp-rotv button {
   text-shadow: inherit;
 }
+
+/* Engraving selection indicator */
+.engraving-indicator {
+  position: absolute;
+  bottom: 20px;
+  left: 20px;
+  background: rgba(68, 136, 255, 0.9);
+  color: white;
+  padding: 12px 20px;
+  border-radius: 8px;
+  font-family: 'Consolas', monospace;
+  font-size: 14px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+  z-index: 100;
+  display: none;
+}
+
+.engraving-indicator.visible {
+  display: block;
+  animation: slideIn 0.3s ease-out;
+}
+
+@keyframes slideIn {
+  from {
+    transform: translateY(20px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.engraving-indicator .title {
+  font-weight: bold;
+  margin-bottom: 4px;
+  font-size: 16px;
+}
+
+.engraving-indicator .info {
+  opacity: 0.9;
+}
+
+/* Engraving mode cursor */
+.engraving-cursor {
+  cursor: crosshair !important;
+}
+
+/* Engraving mode instruction overlay */
+.engraving-instructions {
+  position: absolute;
+  top: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(76, 175, 80, 0.95);
+  color: white;
+  padding: 10px 24px;
+  border-radius: 6px;
+  font-family: 'Consolas', monospace;
+  font-size: 14px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+  z-index: 100;
+  display: none;
+  animation: pulse 2s ease-in-out infinite;
+}
+
+.engraving-instructions.visible {
+  display: block;
+}
+
+@keyframes pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.8;
+  }
+}

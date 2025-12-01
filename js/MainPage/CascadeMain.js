@@ -275,6 +275,21 @@ function initialize(projectContent = null) {
             floatingGUIContainer.className = 'gui-panel';
             floatingGUIContainer.id = "guiPanel";
             container.getElement().get(0).appendChild(floatingGUIContainer);
+            
+            // Create engraving selection indicator
+            let engravingIndicator = document.createElement("div");
+            engravingIndicator.className = 'engraving-indicator';
+            engravingIndicator.id = "engravingIndicator";
+            engravingIndicator.innerHTML = '<div class="title">✓ Face Selected for Engraving</div><div class="info" id="engravingInfo">Face Index: --</div>';
+            container.getElement().get(0).appendChild(engravingIndicator);
+            
+            // Create engraving mode instructions
+            let engravingInstructions = document.createElement("div");
+            engravingInstructions.className = 'engraving-instructions';
+            engravingInstructions.id = "engravingInstructions";
+            engravingInstructions.textContent = 'Click on a face to select it for engraving';
+            container.getElement().get(0).appendChild(engravingInstructions);
+            
             threejsViewport = new CascadeEnvironment(container);
         });
     });
@@ -579,6 +594,41 @@ function clearExternalFiles() {
         threejsViewport.environment.scene.remove(threejsViewport.mainObject);
         threejsViewport.mainObject = null;
         threejsViewport.environment.viewDirty = true;
+    }
+}
+
+/** This function starts the engraving mode, allowing the user to select a planar face */
+function startEngravingMode() {
+    if (!threejsViewport || !threejsViewport.mainObject) {
+        console.log("Please load or generate a 3D model first.");
+        return;
+    }
+    
+    // Toggle engraving mode
+    if (threejsViewport.engravingMode) {
+        // Disable engraving mode
+        threejsViewport.engravingMode = false;
+        document.getElementById('engravingButton').classList.remove('active');
+        
+        // Hide instructions and restore cursor
+        const instructions = document.getElementById('engravingInstructions');
+        if (instructions) instructions.classList.remove('visible');
+        const viewport = threejsViewport.goldenContainer.getElement().get(0);
+        viewport.classList.remove('engraving-cursor');
+        
+        console.log("Engraving mode disabled.");
+    } else {
+        // Enable engraving mode
+        threejsViewport.engravingMode = true;
+        document.getElementById('engravingButton').classList.add('active');
+        
+        // Show instructions and change cursor
+        const instructions = document.getElementById('engravingInstructions');
+        if (instructions) instructions.classList.add('visible');
+        const viewport = threejsViewport.goldenContainer.getElement().get(0);
+        viewport.classList.add('engraving-cursor');
+        
+        console.log("Engraving mode enabled. Click on a planar face to select it.");
     }
 }
 
