@@ -798,20 +798,19 @@ function handleEngravingImageUpload(event) {
         if (applyBtn) applyBtn.disabled = false;
         
         console.log('Image uploaded successfully. Adjust parameters and apply engraving.');
+        
+        // Update the preview immediately after upload
+        updateEngravingPreview();
     };
     reader.readAsDataURL(file);
 }
 
-/** Sync control values between slider and input */
+/** Sync control values */
 function syncControl(param, value) {
-    const sliderId = param + 'Slider';
     const valueId = param + 'Value';
-    
-    const slider = document.getElementById(sliderId);
     const input = document.getElementById(valueId);
     
-    if (slider && input) {
-        slider.value = value;
+    if (input) {
         input.value = value;
     }
 }
@@ -826,12 +825,11 @@ function updateEngravingPreview() {
     const scale = parseFloat(document.getElementById('scaleValue').value) / 100;
     const posX = parseFloat(document.getElementById('posXValue').value);
     const posY = parseFloat(document.getElementById('posYValue').value);
-    const depth = parseFloat(document.getElementById('depthValue').value);
     const rotation = parseFloat(document.getElementById('rotationValue').value);
     const invert = document.getElementById('invertImage').checked;
     
     // Update the engraving overlay
-    threejsViewport.updateEngravingImageOverlay(scale, posX, posY, rotation, invert, depth);
+    threejsViewport.updateEngravingImageOverlay(scale, posX, posY, rotation, invert);
 }
 
 /** Apply the engraving */

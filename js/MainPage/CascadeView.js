@@ -601,6 +601,7 @@ var CascadeEnvironment = function (goldenContainer) {
         if (clickedObj.type !== "LineSegments") {
           // Get face index
           let hasColorAttr = clickedObj.geometry.attributes.color !== undefined;
+          let colorAttr = hasColorAttr ? clickedObj.geometry.attributes.color : null;
           let faceIndex = hasColorAttr ? 
             clickedObj.geometry.attributes.color.getX(intersects[0].face.a) : 
             intersects[0].faceIndex;
@@ -608,23 +609,21 @@ var CascadeEnvironment = function (goldenContainer) {
           console.log("Face index:", faceIndex, "hasColorAttr:", hasColorAttr);
           
           if (faceIndex !== undefined && faceIndex !== null) {
-            // Store the engraving face selection
+            // Store the engraving face selection and data
             this.engravingSelectedFaceIndex = faceIndex;
-            console.log("Selected Face " + this.engravingSelectedFaceIndex + " for engraving.");
+            this.engravingFaceData = {
+              object: clickedObj,
+              faceIndex: faceIndex,
+              intersection: intersects[0],
+              vertices: [],
+              center: new THREE.Vector3(),
+              normal: intersects[0].face.normal.clone(),
+              bounds: { min: new THREE.Vector3(Infinity, Infinity, Infinity), max: new THREE.Vector3(-Infinity, -Infinity, -Infinity) }
+            };
             
-            // Remove previous overlay if it exists
-            if (this.engravingFaceOverlay) {
-              this.mainObject.remove(this.engravingFaceOverlay);
-              this.engravingFaceOverlay = null;
-            }
-            
-            // Create visual overlay for the selected face
-            // For STEP files with color attribute, collect ALL triangles with the same face index
+            // Collect face vertices and calculate bounds
             const geometry = clickedObj.geometry;
             const positions = geometry.attributes.position;
-            const colorAttr = geometry.attributes.color;
-            
-            let overlayVertices = [];
             
             if (hasColorAttr && colorAttr) {
               // STEP file: collect all triangles that belong to this face
@@ -641,10 +640,70 @@ var CascadeEnvironment = function (goldenContainer) {
                 const faceIdxA = colorAttr.getX(a);
                 
                 if (faceIdxA === faceIndex) {
-                  // Add this triangle to the overlay
+                  // Add this triangle to the face data
                   const v1 = new THREE.Vector3().fromBufferAttribute(positions, a);
                   const v2 = new THREE.Vector3().fromBufferAttribute(positions, b);
                   const v3 = new THREE.Vector3().fromBufferAttribute(positions, c);
+                  
+                  this.engravingFaceData.vertices.push(v1, v2, v3);
+                  
+                  // Update bounds
+                  this.engravingFaceData.bounds.min.min(v1).min(v2).min(v3);
+                  this.engravingFaceData.bounds.max.max(v1).max(v2).max(v3);
+                }
+              }
+            } else {
+              // STL file: just use the single clicked triangle
+              const face = intersects[0].face;
+              const v1 = new THREE.Vector3().fromBufferAttribute(positions, face.a);
+              const v2 = new THREE.Vector3().fromBufferAttribute(positions, face.b);
+              const v3 = new THREE.Vector3().fromBufferAttribute(positions, face.c);
+              
+              this.engravingFaceData.vertices.push(v1, v2, v3);
+              
+              // Update bounds
+              this.engravingFaceData.bounds.min.min(v1).min(v2).min(v3);
+              this.engravingFaceData.bounds.max.max(v1).max(v2).max(v3);
+            }
+            
+            // Calculate face center
+            this.engravingFaceData.center.copy(this.engravingFaceData.bounds.min).add(this.engravingFaceData.bounds.max).multiplyScalar(0.5);
+            
+            console.log("Selected Face " + this.engravingSelectedFaceIndex + " for engraving.");
+            
+            // Remove previous overlay if it exists
+            if (this.engravingFaceOverlay) {
+              this.mainObject.remove(this.engravingFaceOverlay);
+              this.engravingFaceOverlay = null;
+            }
+            
+            // Create visual overlay for the selected face
+            // For STEP files with color attribute, collect ALL triangles with the same face index
+            const overlayGeometry = clickedObj.geometry;
+            const overlayPositions = overlayGeometry.attributes.position;
+            const overlayColorAttr = overlayGeometry.attributes.color;
+            
+            let overlayVertices = [];
+            
+            if (hasColorAttr && overlayColorAttr) {
+              // STEP file: collect all triangles that belong to this face
+              const indices = overlayGeometry.index ? overlayGeometry.index.array : null;
+              const numTriangles = indices ? indices.length / 3 : overlayPositions.count / 3;
+              
+              for (let i = 0; i < numTriangles; i++) {
+                const idx = indices ? i * 3 : i * 3;
+                const a = indices ? indices[idx] : idx;
+                const b = indices ? indices[idx + 1] : idx + 1;
+                const c = indices ? indices[idx + 2] : idx + 2;
+                
+                // Check if this triangle belongs to the selected face
+                const faceIdxA = overlayColorAttr.getX(a);
+                
+                if (faceIdxA === faceIndex) {
+                  // Add this triangle to the overlay
+                  const v1 = new THREE.Vector3().fromBufferAttribute(overlayPositions, a);
+                  const v2 = new THREE.Vector3().fromBufferAttribute(overlayPositions, b);
+                  const v3 = new THREE.Vector3().fromBufferAttribute(overlayPositions, c);
                   
                   overlayVertices.push(v1.x, v1.y, v1.z);
                   overlayVertices.push(v2.x, v2.y, v2.z);
@@ -654,9 +713,9 @@ var CascadeEnvironment = function (goldenContainer) {
             } else {
               // STL file: just highlight the single clicked triangle
               const face = intersects[0].face;
-              const v1 = new THREE.Vector3().fromBufferAttribute(positions, face.a);
-              const v2 = new THREE.Vector3().fromBufferAttribute(positions, face.b);
-              const v3 = new THREE.Vector3().fromBufferAttribute(positions, face.c);
+              const v1 = new THREE.Vector3().fromBufferAttribute(overlayPositions, face.a);
+              const v2 = new THREE.Vector3().fromBufferAttribute(overlayPositions, face.b);
+              const v3 = new THREE.Vector3().fromBufferAttribute(overlayPositions, face.c);
               
               overlayVertices.push(v1.x, v1.y, v1.z);
               overlayVertices.push(v2.x, v2.y, v2.z);
@@ -826,6 +885,19 @@ var CascadeEnvironment = function (goldenContainer) {
         this.goldenContainer.getElement().get(0).title = "";
       }
     }
+    
+    // Check for engraving overlay hover
+    if (this.engravingImageOverlay && !this.isDraggingEngraving) {
+      this.raycaster.setFromCamera(this.mouse, this.environment.camera);
+      const overlayIntersects = this.raycaster.intersectObject(this.engravingImageOverlay);
+      const viewport = this.goldenContainer.getElement().get(0);
+      
+      if (overlayIntersects.length > 0) {
+        viewport.style.cursor = 'grab';
+      } else if (viewport.style.cursor === 'grab') {
+        viewport.style.cursor = 'default';
+      }
+    }
 
     if (this.handles && this.handles.length > 0) {
       for (let i = 0; i < this.handles.length; i++){
@@ -851,8 +923,14 @@ var CascadeEnvironment = function (goldenContainer) {
 }
 
 /** Update the engraving image overlay on the selected face */
-CascadeEnvironment.prototype.updateEngravingImageOverlay = function(scale, posX, posY, rotation, invert, depth) {
-  if (!this.engravingImageData || this.engravingSelectedFaceIndex === -1 || !this.mainObject) {
+CascadeEnvironment.prototype.updateEngravingImageOverlay = function(scale, posX, posY, rotation, invert) {
+  if (!this.engravingImageData || this.engravingSelectedFaceIndex === -1 || !this.mainObject || !this.engravingFaceData) {
+    console.log("updateEngravingImageOverlay: Missing data", {
+      imageData: !!this.engravingImageData,
+      faceIndex: this.engravingSelectedFaceIndex,
+      mainObject: !!this.mainObject,
+      faceData: !!this.engravingFaceData
+    });
     return;
   }
 
@@ -862,31 +940,123 @@ CascadeEnvironment.prototype.updateEngravingImageOverlay = function(scale, posX,
     this.engravingImageOverlay = null;
   }
 
-  // For now, create a simple textured plane overlay on the face
-  // This is a placeholder - actual engraving would modify geometry
-  if (this.engravingFaceData) {
-    const texture = new THREE.TextureLoader().load(this.engravingImageData);
-    texture.wrapS = THREE.ClampToEdgeWrapping;
-    texture.wrapT = THREE.ClampToEdgeWrapping;
-    
-    const material = new THREE.MeshBasicMaterial({
-      map: texture,
-      transparent: true,
-      opacity: 0.8,
-      side: THREE.DoubleSide
-    });
-    
-    // Create a simple plane geometry for the overlay
-    const geometry = new THREE.PlaneGeometry(10 * scale, 10 * scale);
-    this.engravingImageOverlay = new THREE.Mesh(geometry, material);
-    
-    // Position the overlay on the face (simplified positioning)
-    this.engravingImageOverlay.position.set(posX, posY, 0.02); // Slight offset to prevent z-fighting
-    this.engravingImageOverlay.rotation.z = (rotation * Math.PI) / 180;
-    
-    this.mainObject.add(this.engravingImageOverlay);
-    this.environment.viewDirty = true;
+  // Create texture from image data
+  const texture = new THREE.TextureLoader().load(this.engravingImageData);
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  
+  const material = new THREE.MeshBasicMaterial({
+    map: texture,
+    transparent: true,
+    opacity: 0.9,
+    side: THREE.DoubleSide
+  });
+  
+  // Get face bounds and center
+  const faceBounds = this.engravingFaceData.bounds;
+  const faceCenter = this.engravingFaceData.center.clone();
+  const faceNormal = this.engravingFaceData.normal.clone().normalize();
+  
+  // Calculate tangent and bitangent based on face orientation
+  // Use a robust method that handles all face orientations
+  let faceTangent = new THREE.Vector3();
+  let faceBitangent = new THREE.Vector3();
+  
+  // Choose initial direction perpendicular to normal
+  if (Math.abs(faceNormal.x) < 0.9) {
+    faceTangent.set(1, 0, 0);
+  } else {
+    faceTangent.set(0, 1, 0);
   }
+  
+  // Calculate bitangent as cross product of normal and initial tangent
+  faceBitangent.crossVectors(faceNormal, faceTangent).normalize();
+  
+  // Recalculate tangent to ensure orthogonality
+  faceTangent.crossVectors(faceBitangent, faceNormal).normalize();
+  
+  // Calculate actual face dimensions from vertices
+  let minT = Infinity, maxT = -Infinity;
+  let minB = Infinity, maxB = -Infinity;
+  
+  if (this.engravingFaceData.vertices && this.engravingFaceData.vertices.length > 0) {
+    for (let vertex of this.engravingFaceData.vertices) {
+      const relPos = vertex.clone().sub(faceCenter);
+      minT = Math.min(minT, relPos.dot(faceTangent));
+      maxT = Math.max(maxT, relPos.dot(faceTangent));
+      minB = Math.min(minB, relPos.dot(faceBitangent));
+      maxB = Math.max(maxB, relPos.dot(faceBitangent));
+    }
+  }
+  
+  const tangentWidth = Math.max(maxT - minT, 0.1);
+  const bitangentHeight = Math.max(maxB - minB, 0.1);
+  
+  // Scale both dimensions uniformly by the scale factor
+  const overlayWidth = tangentWidth * scale;
+  const overlayHeight = bitangentHeight * scale;
+  
+  // Create plane geometry with correct aspect ratio
+  const geometry = new THREE.PlaneGeometry(overlayWidth, overlayHeight);
+  
+  this.engravingImageOverlay = new THREE.Mesh(geometry, material);
+  this.engravingImageOverlay.name = "Engraving Image Overlay";
+  
+  // Calculate overlay position with offset
+  const offsetX = (posX / 100) * tangentWidth;
+  const offsetY = (posY / 100) * bitangentHeight;
+  
+  const overlayPosition = faceCenter.clone();
+  overlayPosition.add(faceTangent.clone().multiplyScalar(offsetX));
+  overlayPosition.add(faceBitangent.clone().multiplyScalar(offsetY));
+  
+  this.engravingImageOverlay.position.copy(overlayPosition);
+  
+  // Orient the overlay to align with the face
+  // The plane's default normal is (0, 0, 1), we need to rotate it to match faceNormal
+  // The plane's default up is (0, 1, 0), we want it to align with faceBitangent
+  
+  // Create a matrix to orient the plane correctly
+  const right = faceTangent.clone();
+  const up = faceBitangent.clone();
+  const normal = faceNormal.clone();
+  
+  const matrix = new THREE.Matrix4();
+  matrix.makeBasis(right, up, normal);
+  this.engravingImageOverlay.setRotationFromMatrix(matrix);
+  
+  // Apply rotation around the face normal
+  this.engravingImageOverlay.rotateOnWorldAxis(faceNormal, (rotation * Math.PI) / 180);
+  
+  // Add slight offset to prevent z-fighting
+  this.engravingImageOverlay.position.add(faceNormal.clone().multiplyScalar(0.01));
+  
+  // Store current transform for dragging
+  this.engravingImageOverlay.userData = {
+    basePosition: faceCenter.clone(),
+    faceNormal: faceNormal.clone(),
+    tangent: faceTangent.clone(),
+    bitangent: faceBitangent.clone(),
+    tangentWidth: tangentWidth,
+    bitangentHeight: bitangentHeight,
+    scale: scale,
+    posX: posX,
+    posY: posY,
+    rotation: rotation
+  };
+  
+  this.mainObject.add(this.engravingImageOverlay);
+  console.log("Engraving overlay created:", {
+    position: this.engravingImageOverlay.position,
+    scale: scale,
+    tangentWidth: tangentWidth,
+    bitangentHeight: bitangentHeight,
+    overlaySize: { width: overlayWidth, height: overlayHeight }
+  });
+  this.environment.viewDirty = true;
+  
+  // Enable dragging if not already enabled
+  this.setupEngravingDragHandlers();
 };
 
 /** Clear engraving overlays */
@@ -902,5 +1072,111 @@ CascadeEnvironment.prototype.clearEngravingOverlays = function() {
   this.engravingSelectedFaceIndex = -1;
   this.engravingImageData = null;
   this.engravingFaceData = null;
+  this.isDraggingEngraving = false;
+  this.dragStartPos = null;
+  this.dragHandlersSetup = false;
+  
+  // Remove drag event listeners
+  if (this.engravingDragHandlers) {
+    const viewport = this.goldenContainer.getElement().get(0);
+    viewport.removeEventListener('mousedown', this.engravingDragHandlers.mouseDown);
+    viewport.removeEventListener('mousemove', this.engravingDragHandlers.mouseMove);
+    viewport.removeEventListener('mouseup', this.engravingDragHandlers.mouseUp);
+    this.engravingDragHandlers = null;
+  }
+  
   this.environment.viewDirty = true;
+};
+
+/** Setup drag handlers for engraving overlay */
+CascadeEnvironment.prototype.setupEngravingDragHandlers = function() {
+  if (!this.engravingImageOverlay || this.dragHandlersSetup) return;
+  
+  this.isDraggingEngraving = false;
+  this.dragStartPos = null;
+  this.dragHandlersSetup = true;
+  
+  const viewport = this.goldenContainer.getElement().get(0);
+  
+  // Mouse down handler for starting drag
+  const mouseDownHandler = (event) => {
+    if (!this.engravingImageOverlay) return;
+    
+    // Check if clicking on the engraving overlay
+    this.raycaster.setFromCamera(this.mouse, this.environment.camera);
+    const intersects = this.raycaster.intersectObject(this.engravingImageOverlay);
+    
+    if (intersects.length > 0) {
+      event.preventDefault();
+      this.isDraggingEngraving = true;
+      this.dragStartPos = { x: event.clientX, y: event.clientY };
+      this.dragStartOverlayPos = this.engravingImageOverlay.position.clone();
+      viewport.style.cursor = 'grabbing';
+    }
+  };
+  
+  // Mouse move handler for dragging
+  const mouseMoveHandler = (event) => {
+    if (!this.isDraggingEngraving || !this.engravingImageOverlay || !this.engravingFaceData) return;
+    
+    event.preventDefault();
+    
+    // Calculate mouse movement in screen space
+    const deltaX = event.clientX - this.dragStartPos.x;
+    const deltaY = event.clientY - this.dragStartPos.y;
+    
+    // Convert screen space movement to world space movement
+    const camera = this.environment.camera;
+    const distance = camera.position.distanceTo(this.engravingFaceData.center);
+    const screenHeight = window.innerHeight;
+    const worldDeltaX = (deltaX / screenHeight) * distance * camera.fov * (Math.PI / 180) * 0.5;
+    const worldDeltaY = (deltaY / screenHeight) * distance * camera.fov * (Math.PI / 180) * 0.5;
+    
+    // Move overlay along face plane
+    const userData = this.engravingImageOverlay.userData;
+    const newPosition = this.dragStartOverlayPos.clone();
+    
+    // Apply movement in the face's tangent space
+    newPosition.add(userData.tangent.clone().multiplyScalar(worldDeltaX));
+    newPosition.add(userData.bitangent.clone().multiplyScalar(-worldDeltaY)); // Y is inverted in screen space
+    
+    this.engravingImageOverlay.position.copy(newPosition);
+    
+    // Update position controls
+    const basePos = userData.basePosition;
+    const offset = newPosition.clone().sub(basePos);
+    const posX = (offset.dot(userData.tangent) / userData.tangentWidth) * 100;
+    const posY = (offset.dot(userData.bitangent) / userData.bitangentHeight) * 100;
+    
+    // Update the input fields
+    const posXValue = document.getElementById('posXValue');
+    const posYValue = document.getElementById('posYValue');
+    
+    if (posXValue) posXValue.value = posX.toFixed(1);
+    if (posYValue) posYValue.value = posY.toFixed(1);
+    
+    this.environment.viewDirty = true;
+  };
+  
+  // Mouse up handler for ending drag
+  const mouseUpHandler = (event) => {
+    if (this.isDraggingEngraving) {
+      this.isDraggingEngraving = false;
+      this.dragStartPos = null;
+      this.dragStartOverlayPos = null;
+      viewport.style.cursor = 'default';
+    }
+  };
+  
+  // Add event listeners
+  viewport.addEventListener('mousedown', mouseDownHandler);
+  viewport.addEventListener('mousemove', mouseMoveHandler);
+  viewport.addEventListener('mouseup', mouseUpHandler);
+  
+  // Store handlers for cleanup
+  this.engravingDragHandlers = {
+    mouseDown: mouseDownHandler,
+    mouseMove: mouseMoveHandler,
+    mouseUp: mouseUpHandler
+  };
 };
