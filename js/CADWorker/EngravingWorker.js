@@ -70,6 +70,62 @@ function initializeEngraving(data) {
 }
 
 /**
+ * Subdivide face into a denser mesh for detailed engraving
+ */
+function subdivideFace(faceData, subdivisions = 50) {
+  const { vertices, center, normal, tangent, bitangent, tangentWidth, bitangentHeight } = faceData;
+  
+  console.log('Worker: Subdividing face with', vertices.length, 'original vertices');
+  console.log('Worker: Target subdivision:', subdivisions, 'x', subdivisions);
+  
+  // Create a grid of vertices across the face bounds
+  const subdividedVertices = [];
+  const triangles = [];
+  
+  // Generate grid points
+  for (let i = 0; i <= subdivisions; i++) {
+    for (let j = 0; j <= subdivisions; j++) {
+      // Calculate position in tangent/bitangent space (-0.5 to 0.5)
+      const u = (i / subdivisions - 0.5) * tangentWidth;
+      const v = (j / subdivisions - 0.5) * bitangentHeight;
+      
+      // Convert to world space
+      const vertex = {
+        x: center.x + u * tangent.x + v * bitangent.x,
+        y: center.y + u * tangent.y + v * bitangent.y,
+        z: center.z + u * tangent.z + v * bitangent.z
+      };
+      
+      subdividedVertices.push(vertex);
+    }
+  }
+  
+  // Generate triangles (two triangles per grid cell)
+  const rowSize = subdivisions + 1;
+  for (let i = 0; i < subdivisions; i++) {
+    for (let j = 0; j < subdivisions; j++) {
+      const idx = i * rowSize + j;
+      const idx1 = idx;
+      const idx2 = idx + 1;
+      const idx3 = idx + rowSize;
+      const idx4 = idx + rowSize + 1;
+      
+      // First triangle
+      triangles.push(idx1, idx2, idx3);
+      // Second triangle
+      triangles.push(idx2, idx4, idx3);
+    }
+  }
+  
+  console.log('Worker: Created', subdividedVertices.length, 'subdivided vertices and', triangles.length / 3, 'triangles');
+  
+  return {
+    vertices: subdividedVertices,
+    triangles: triangles
+  };
+}
+
+/**
  * Calculate depth preview with the given depth value
  */
 function calculateDepthPreview(data) {
@@ -88,11 +144,17 @@ function calculateDepthPreview(data) {
   }
   
   try {
-    const vertexDisplacements = calculateVertexDisplacements(depth);
+    // Subdivide the face for detailed engraving
+    const subdivided = subdivideFace(cachedFaceData, 100);
+    
+    // Calculate displacements for subdivided vertices
+    const vertexDisplacements = calculateVertexDisplacements(depth, subdivided.vertices);
     console.log('Worker: Calculated displacements for', vertexDisplacements ? vertexDisplacements.length : 0, 'vertices');
     
     const result = {
       depth: depth,
+      subdividedVertices: subdivided.vertices,
+      triangles: subdivided.triangles,
       vertexDisplacements: vertexDisplacements
     };
     
@@ -115,16 +177,18 @@ function calculateDepthPreview(data) {
 /**
  * Calculate vertex displacements based on heightmap and depth
  */
-function calculateVertexDisplacements(depth) {
+function calculateVertexDisplacements(depth, vertices) {
   if (!cachedFaceData || !cachedImageData) {
     console.log('Worker: Missing cached data');
     return null;
   }
   
-  const { vertices, center, normal, tangent, bitangent, tangentWidth, bitangentHeight } = cachedFaceData;
+  // Use provided vertices (subdivided) or original vertices
+  const verts = vertices || cachedFaceData.vertices;
+  const { center, normal, tangent, bitangent, tangentWidth, bitangentHeight } = cachedFaceData;
   const { heightmap, width, height, scale, posX, posY, rotation } = cachedImageData;
   
-  console.log('Worker: Calculating displacements for', vertices.length, 'vertices');
+  console.log('Worker: Calculating displacements for', verts.length, 'vertices');
   console.log('Worker: Image dimensions:', width, 'x', height);
   console.log('Worker: Face dimensions:', tangentWidth, 'x', bitangentHeight);
   console.log('Worker: Scale:', scale, 'Position:', posX, posY, 'Rotation:', rotation);
@@ -137,8 +201,8 @@ function calculateVertexDisplacements(depth) {
   const displacements = [];
   let nonZeroCount = 0;
   
-  for (let i = 0; i < vertices.length; i++) {
-    const vertex = vertices[i];
+  for (let i = 0; i < verts.length; i++) {
+    const vertex = verts[i];
     
     // Transform vertex to face-local coordinates
     const relPos = {
@@ -184,7 +248,7 @@ function calculateVertexDisplacements(depth) {
     });
   }
   
-  console.log('Worker: Non-zero displacements:', nonZeroCount, 'out of', vertices.length);
+  console.log('Worker: Non-zero displacements:', nonZeroCount, 'out of', verts.length);
   
   return displacements;
 }

@@ -1077,6 +1077,12 @@ CascadeEnvironment.prototype.updateEngravingDepthPreview = function(result) {
     console.log('CascadeView: Image overlay hidden');
   }
   
+  // Hide the face selection overlay
+  if (this.engravingFaceOverlay) {
+    this.engravingFaceOverlay.visible = false;
+    console.log('CascadeView: Face overlay hidden');
+  }
+  
   // Remove previous depth preview mesh if it exists
   if (this.engravingDepthPreview) {
     this.mainObject.remove(this.engravingDepthPreview);
@@ -1085,7 +1091,7 @@ CascadeEnvironment.prototype.updateEngravingDepthPreview = function(result) {
   
   // Create displaced geometry from vertex displacements
   if (result.vertexDisplacements && result.vertexDisplacements.length > 0) {
-    const vertices = this.engravingFaceData.vertices;
+    const vertices = result.subdividedVertices || this.engravingFaceData.vertices;
     const displacements = result.vertexDisplacements;
     
     console.log('CascadeView: Creating geometry with', vertices.length, 'vertices');
@@ -1104,6 +1110,13 @@ CascadeEnvironment.prototype.updateEngravingDepthPreview = function(result) {
     
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
+    
+    // Add indices if triangles were provided
+    if (result.triangles) {
+      geometry.setIndex(result.triangles);
+      console.log('CascadeView: Added', result.triangles.length / 3, 'triangles');
+    }
+    
     geometry.computeVertexNormals();
     
     // Create material that shows the engraving
@@ -1128,8 +1141,14 @@ CascadeEnvironment.prototype.updateEngravingDepthPreview = function(result) {
 
 /** Show the image overlay again (when going back from depth preview) */
 CascadeEnvironment.prototype.showEngravingImageOverlay = function() {
+  // Show the image overlay
   if (this.engravingImageOverlay) {
     this.engravingImageOverlay.visible = true;
+  }
+  
+  // Show the face selection overlay
+  if (this.engravingFaceOverlay) {
+    this.engravingFaceOverlay.visible = true;
   }
   
   // Remove depth preview
