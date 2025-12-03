@@ -1059,6 +1059,88 @@ CascadeEnvironment.prototype.updateEngravingImageOverlay = function(scale, posX,
   this.setupEngravingDragHandlers();
 };
 
+/** Update engraving depth preview */
+CascadeEnvironment.prototype.updateEngravingDepthPreview = function(result) {
+  console.log('CascadeView: updateEngravingDepthPreview called with:', result);
+  
+  if (!result || !this.engravingFaceData) {
+    console.log('CascadeView: Missing result or face data');
+    return;
+  }
+  
+  console.log('Updating depth preview with depth:', result.depth);
+  console.log('Vertex displacements:', result.vertexDisplacements ? result.vertexDisplacements.length : 'none');
+  
+  // Hide the flat image overlay
+  if (this.engravingImageOverlay) {
+    this.engravingImageOverlay.visible = false;
+    console.log('CascadeView: Image overlay hidden');
+  }
+  
+  // Remove previous depth preview mesh if it exists
+  if (this.engravingDepthPreview) {
+    this.mainObject.remove(this.engravingDepthPreview);
+    this.engravingDepthPreview = null;
+  }
+  
+  // Create displaced geometry from vertex displacements
+  if (result.vertexDisplacements && result.vertexDisplacements.length > 0) {
+    const vertices = this.engravingFaceData.vertices;
+    const displacements = result.vertexDisplacements;
+    
+    console.log('CascadeView: Creating geometry with', vertices.length, 'vertices');
+    
+    // Create new geometry with displaced vertices
+    const positions = [];
+    for (let i = 0; i < vertices.length; i++) {
+      const v = vertices[i];
+      const d = displacements[i] || { x: 0, y: 0, z: 0 };
+      positions.push(
+        v.x + d.x,
+        v.y + d.y,
+        v.z + d.z
+      );
+    }
+    
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
+    geometry.computeVertexNormals();
+    
+    // Create material that shows the engraving
+    const material = new THREE.MeshStandardMaterial({
+      color: 0xcccccc,
+      metalness: 0.3,
+      roughness: 0.7,
+      side: THREE.DoubleSide
+    });
+    
+    this.engravingDepthPreview = new THREE.Mesh(geometry, material);
+    this.engravingDepthPreview.name = "Engraving Depth Preview";
+    
+    this.mainObject.add(this.engravingDepthPreview);
+    console.log('CascadeView: Depth preview mesh created and added to scene');
+  } else {
+    console.log('CascadeView: No vertex displacements to display');
+  }
+  
+  this.environment.viewDirty = true;
+};
+
+/** Show the image overlay again (when going back from depth preview) */
+CascadeEnvironment.prototype.showEngravingImageOverlay = function() {
+  if (this.engravingImageOverlay) {
+    this.engravingImageOverlay.visible = true;
+  }
+  
+  // Remove depth preview
+  if (this.engravingDepthPreview) {
+    this.mainObject.remove(this.engravingDepthPreview);
+    this.engravingDepthPreview = null;
+  }
+  
+  this.environment.viewDirty = true;
+};
+
 /** Clear engraving overlays */
 CascadeEnvironment.prototype.clearEngravingOverlays = function() {
   if (this.engravingFaceOverlay) {
@@ -1068,6 +1150,10 @@ CascadeEnvironment.prototype.clearEngravingOverlays = function() {
   if (this.engravingImageOverlay) {
     this.mainObject.remove(this.engravingImageOverlay);
     this.engravingImageOverlay = null;
+  }
+  if (this.engravingDepthPreview) {
+    this.mainObject.remove(this.engravingDepthPreview);
+    this.engravingDepthPreview = null;
   }
   this.engravingSelectedFaceIndex = -1;
   this.engravingImageData = null;

@@ -150,7 +150,38 @@
                 </div>
                 <div class="engraving-dialog-footer">
                     <button class="btn-cancel" onclick="closeEngravingDialog();">Cancel</button>
-                    <button class="btn-apply" id="applyEngravingBtn" onclick="applyEngraving();" disabled>Apply Engraving</button>
+                    <button class="btn-apply" id="beginEngravingBtn" onclick="beginEngraving();" disabled>Begin Engraving</button>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Depth Preview Dialog -->
+        <div id="depthPreviewDialog" class="engraving-dialog">
+            <div class="engraving-dialog-content">
+                <div class="engraving-dialog-header">
+                    <h2>Engraving Depth Preview</h2>
+                    <button class="close-button" onclick="closeDepthPreviewDialog();">&times;</button>
+                </div>
+                <div class="engraving-dialog-body">
+                    <div class="preview-info">
+                        <p>Adjust the engraving depth and preview the result in real-time.</p>
+                    </div>
+                    
+                    <div class="controls-section">
+                        <div class="control-group">
+                            <label>Engraving Depth (mm)</label>
+                            <input type="number" id="engravingDepth" min="0.1" max="10.0" value="1.0" step="0.1" oninput="updateDepthPreview();">
+                        </div>
+                        
+                        <div class="calculation-status" id="calculationStatus">
+                            <span class="status-indicator" id="statusIndicator"></span>
+                            <span class="status-text" id="statusText">Ready</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="engraving-dialog-footer">
+                    <button class="btn-cancel" onclick="closeDepthPreviewDialog();">Back</button>
+                    <button class="btn-apply" id="finalizeEngravingBtn" onclick="finalizeEngraving();">Apply Engraving</button>
                 </div>
             </div>
         </div>

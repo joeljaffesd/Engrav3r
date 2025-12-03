@@ -726,9 +726,9 @@ function openEngravingDialog() {
         // Ensure controls are hidden initially
         const controls = document.getElementById('engravingControls');
         if (controls) controls.style.display = 'none';
-        // Disable apply button
-        const applyBtn = document.getElementById('applyEngravingBtn');
-        if (applyBtn) applyBtn.disabled = true;
+        // Disable begin button
+        const beginBtn = document.getElementById('beginEngravingBtn');
+        if (beginBtn) beginBtn.disabled = true;
     }
 }
 
@@ -793,9 +793,9 @@ function handleEngravingImageUpload(event) {
             controls.style.display = 'block';
         }
         
-        // Enable apply button
-        const applyBtn = document.getElementById('applyEngravingBtn');
-        if (applyBtn) applyBtn.disabled = false;
+        // Enable begin button
+        const beginBtn = document.getElementById('beginEngravingBtn');
+        if (beginBtn) beginBtn.disabled = false;
         
         console.log('Image uploaded successfully. Adjust parameters and apply engraving.');
         
@@ -832,15 +832,240 @@ function updateEngravingPreview() {
     threejsViewport.updateEngravingImageOverlay(scale, posX, posY, rotation, invert);
 }
 
-/** Apply the engraving */
-function applyEngraving() {
+/** Begin the engraving process - move to depth preview */
+function beginEngraving() {
     if (!threejsViewport || !threejsViewport.engravingImageData || threejsViewport.engravingSelectedFaceIndex === -1) {
         console.log('No image or face selected for engraving.');
         return;
     }
     
-    console.log('Applying engraving...');
-    // TODO: Implement actual geometry modification
-    // For now, just close the dialog
-    closeEngravingDialog();
+    // Close the first dialog
+    const firstDialog = document.getElementById('engravingDialog');
+    if (firstDialog) firstDialog.style.display = 'none';
+    
+    // Open depth preview dialog
+    openDepthPreviewDialog();
 }
+
+/** Open depth preview dialog */
+let engravingWorker = null;
+let isCalculating = false;
+
+function openDepthPreviewDialog() {
+    const dialog = document.getElementById('depthPreviewDialog');
+    if (dialog) {
+        dialog.style.display = 'block';
+        
+        // Initialize the worker
+        initializeEngravingWorker();
+    }
+}
+
+/** Close depth preview dialog */
+function closeDepthPreviewDialog() {
+    const dialog = document.getElementById('depthPreviewDialog');
+    if (dialog) {
+        dialog.style.display = 'none';
+    }
+    
+    // Clean up worker
+    if (engravingWorker) {
+        engravingWorker.postMessage({ type: 'clear' });
+    }
+    
+    // Show the image overlay again
+    if (threejsViewport && threejsViewport.showEngravingImageOverlay) {
+        threejsViewport.showEngravingImageOverlay();
+    }
+    
+    // Reopen the first dialog
+    const firstDialog = document.getElementById('engravingDialog');
+    if (firstDialog) firstDialog.style.display = 'block';
+}
+
+/** Initialize engraving worker */
+function initializeEngravingWorker() {
+    // Create worker if it doesn't exist
+    if (!engravingWorker) {
+        engravingWorker = new Worker('js/CADWorker/EngravingWorker.js');
+        
+        // Set up message handler
+        engravingWorker.onmessage = function(e) {
+            const { type, success, result, error } = e.data;
+            
+            switch(type) {
+                case 'initialized':
+                    if (success) {
+                        console.log('Engraving worker initialized');
+                        updateCalculationStatus('ready', 'Ready');
+                        // Trigger initial depth preview
+                        updateDepthPreview();
+                    } else {
+                        console.error('Failed to initialize worker:', error);
+                        updateCalculationStatus('error', 'Initialization failed');
+                    }
+                    break;
+                    
+                case 'depthCalculated':
+                    isCalculating = false;
+                    if (success) {
+                        console.log('Depth calculated successfully:', result);
+                        updateCalculationStatus('ready', 'Ready');
+                        // Apply the depth preview to the viewport
+                        applyDepthPreviewToViewport(result);
+                    } else {
+                        console.error('Depth calculation failed:', error);
+                        updateCalculationStatus('error', 'Calculation failed');
+                    }
+                    break;
+                    
+                case 'cleared':
+                    console.log('Worker cache cleared');
+                    break;
+            }
+        };
+    }
+    
+    // Load the image in the main thread and convert to pixel data
+    updateCalculationStatus('calculating', 'Loading image...');
+    
+    const img = new Image();
+    img.onload = function() {
+        // Create canvas to process image
+        const canvas = document.createElement('canvas');
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        
+        const imgData = ctx.getImageData(0, 0, img.width, img.height);
+        
+        // Get current engraving parameters
+        const scale = parseFloat(document.getElementById('scaleValue').value) / 100;
+        const posX = parseFloat(document.getElementById('posXValue').value);
+        const posY = parseFloat(document.getElementById('posYValue').value);
+        const rotation = parseFloat(document.getElementById('rotationValue').value);
+        const invert = document.getElementById('invertImage').checked;
+        
+        // Send pixel data to worker
+        engravingWorker.postMessage({
+            type: 'initialize',
+            data: {
+                imageWidth: img.width,
+                imageHeight: img.height,
+                imagePixels: imgData.data,
+                faceData: {
+                    vertices: threejsViewport.engravingFaceData.vertices.map(v => ({x: v.x, y: v.y, z: v.z})),
+                    center: {
+                        x: threejsViewport.engravingFaceData.center.x,
+                        y: threejsViewport.engravingFaceData.center.y,
+                        z: threejsViewport.engravingFaceData.center.z
+                    },
+                    normal: {
+                        x: threejsViewport.engravingFaceData.normal.x,
+                        y: threejsViewport.engravingFaceData.normal.y,
+                        z: threejsViewport.engravingFaceData.normal.z
+                    },
+                    tangent: {
+                        x: threejsViewport.engravingImageOverlay.userData.tangent.x,
+                        y: threejsViewport.engravingImageOverlay.userData.tangent.y,
+                        z: threejsViewport.engravingImageOverlay.userData.tangent.z
+                    },
+                    bitangent: {
+                        x: threejsViewport.engravingImageOverlay.userData.bitangent.x,
+                        y: threejsViewport.engravingImageOverlay.userData.bitangent.y,
+                        z: threejsViewport.engravingImageOverlay.userData.bitangent.z
+                    },
+                    tangentWidth: threejsViewport.engravingImageOverlay.userData.tangentWidth,
+                    bitangentHeight: threejsViewport.engravingImageOverlay.userData.bitangentHeight
+                },
+                scale: scale,
+                posX: posX,
+                posY: posY,
+                rotation: rotation,
+                invert: invert
+            }
+        });
+    };
+    
+    img.onerror = function() {
+        console.error('Failed to load image');
+        updateCalculationStatus('error', 'Failed to load image');
+    };
+    
+    img.src = threejsViewport.engravingImageData;
+}
+
+/** Update depth preview */
+function updateDepthPreview() {
+    if (!engravingWorker || isCalculating) {
+        console.log('Cannot update depth preview:', { hasWorker: !!engravingWorker, isCalculating });
+        return;
+    }
+    
+    const depthInput = document.getElementById('engravingDepth');
+    const depth = depthInput ? parseFloat(depthInput.value) : 1.0;
+    
+    console.log('Requesting depth calculation with depth:', depth);
+    
+    isCalculating = true;
+    updateCalculationStatus('calculating', 'Calculating...');
+    
+    engravingWorker.postMessage({
+        type: 'calculateDepth',
+        data: { depth: depth }
+    });
+}
+
+/** Update calculation status indicator */
+function updateCalculationStatus(state, text) {
+    const indicator = document.getElementById('statusIndicator');
+    const statusText = document.getElementById('statusText');
+    
+    if (indicator) {
+        indicator.className = 'status-indicator';
+        if (state === 'calculating') {
+            indicator.classList.add('calculating');
+        } else if (state === 'error') {
+            indicator.classList.add('error');
+        }
+    }
+    
+    if (statusText) {
+        statusText.textContent = text;
+    }
+}
+
+/** Apply depth preview to viewport */
+function applyDepthPreviewToViewport(result) {
+    console.log('Applying depth preview to viewport:', result);
+    if (!threejsViewport) return;
+    
+    // Update the viewport with the depth preview
+    threejsViewport.updateEngravingDepthPreview(result);
+}
+
+/** Finalize and apply the engraving */
+function finalizeEngraving() {
+    if (!threejsViewport || !threejsViewport.engravingImageData || threejsViewport.engravingSelectedFaceIndex === -1) {
+        console.log('No image or face selected for engraving.');
+        return;
+    }
+    
+    const depth = parseFloat(document.getElementById('engravingDepth').value);
+    
+    console.log('Finalizing engraving with depth:', depth);
+    
+    // TODO: Implement actual geometry modification and export
+    
+    // Close dialogs
+    closeDepthPreviewDialog();
+    closeEngravingDialog();
+    
+    // Clean up worker
+    if (engravingWorker) {
+        engravingWorker.terminate();
+        engravingWorker = null;
+    }
+}
+
