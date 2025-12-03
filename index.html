@@ -93,6 +93,78 @@
             <a href="#" title="Clears the external step/iges/stl files stored in the project." onmouseup="clearExternalFiles();">Clear Imported Files</a>
             <a id="engravingButton" href="#" title="Engrave an image onto a planar face" onmouseup="startEngravingMode();">Engrave Image</a>
         </div>
+        
+        <!-- Engraving Image Upload Dialog -->
+        <div id="engravingDialog" class="engraving-dialog">
+            <div class="engraving-dialog-content">
+                <div class="engraving-dialog-header">
+                    <h2>Configure Image Engraving</h2>
+                    <button class="close-button" onclick="closeEngravingDialog();">&times;</button>
+                </div>
+                <div class="engraving-dialog-body">
+                    <div class="upload-section">
+                        <label for="engravingImageInput" class="upload-label">
+                            <div class="upload-box" id="uploadBox">
+                                <div class="upload-icon">📁</div>
+                                <div class="upload-text">Click to upload or drag & drop</div>
+                                <div class="upload-formats">Supported: PNG, JPG, SVG</div>
+                            </div>
+                            <input id="engravingImageInput" type="file" accept=".png,.jpg,.jpeg,.svg" style="display:none;" onchange="handleEngravingImageUpload(event);"/>
+                        </label>
+                        <div id="imagePreview" class="image-preview" style="display:none;">
+                            <img id="previewImg" src="" alt="Preview"/>
+                            <button class="change-image-btn" onclick="document.getElementById('engravingImageInput').click();">Change Image</button>
+                        </div>
+                    </div>
+                    
+                    <div class="controls-section" id="engravingControls" style="display:none;">
+                        <h3>Engraving Parameters</h3>
+                        
+                        <div class="control-group">
+                            <label>Scale (%)</label>
+                            <input type="range" id="scaleSlider" min="10" max="200" value="100" step="1" oninput="syncControl('scale', this.value); updateEngravingPreview();">
+                            <input type="number" id="scaleValue" min="10" max="200" value="100" step="1" oninput="syncControl('scale', this.value); updateEngravingPreview();">
+                        </div>
+                        
+                        <div class="control-group">
+                            <label>Position X</label>
+                            <input type="range" id="posXSlider" min="-100" max="100" value="0" step="1" oninput="syncControl('posX', this.value); updateEngravingPreview();">
+                            <input type="number" id="posXValue" min="-100" max="100" value="0" step="1" oninput="syncControl('posX', this.value); updateEngravingPreview();">
+                        </div>
+                        
+                        <div class="control-group">
+                            <label>Position Y</label>
+                            <input type="range" id="posYSlider" min="-100" max="100" value="0" step="1" oninput="syncControl('posY', this.value); updateEngravingPreview();">
+                            <input type="number" id="posYValue" min="-100" max="100" value="0" step="1" oninput="syncControl('posY', this.value); updateEngravingPreview();">
+                        </div>
+                        
+                        <div class="control-group">
+                            <label>Depth (mm)</label>
+                            <input type="range" id="depthSlider" min="0.1" max="5.0" value="0.5" step="0.1" oninput="syncControl('depth', this.value); updateEngravingPreview();">
+                            <input type="number" id="depthValue" min="0.1" max="5.0" value="0.5" step="0.1" oninput="syncControl('depth', this.value); updateEngravingPreview();">
+                        </div>
+                        
+                        <div class="control-group">
+                            <label>Rotation (degrees)</label>
+                            <input type="range" id="rotationSlider" min="0" max="360" value="0" step="1" oninput="syncControl('rotation', this.value); updateEngravingPreview();">
+                            <input type="number" id="rotationValue" min="0" max="360" value="0" step="1" oninput="syncControl('rotation', this.value); updateEngravingPreview();">
+                        </div>
+                        
+                        <div class="control-group checkbox-group">
+                            <label>
+                                <input type="checkbox" id="invertImage" onchange="updateEngravingPreview();">
+                                Invert Image (engrave dark areas)
+                            </label>
+                        </div>
+                    </div>
+                </div>
+                <div class="engraving-dialog-footer">
+                    <button class="btn-cancel" onclick="closeEngravingDialog();">Cancel</button>
+                    <button class="btn-apply" id="applyEngravingBtn" onclick="applyEngraving();" disabled>Apply Engraving</button>
+                </div>
+            </div>
+        </div>
+        
         <div id="appbody" style="height:auto">
             <link data-name="vs/editor/editor.main" rel="stylesheet" href="./node_modules/monaco-editor/min/vs/editor/editor.main.css">
             <script>var require = { paths: { 'vs': 'node_modules/monaco-editor/min/vs' } };</script>

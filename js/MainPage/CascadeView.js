@@ -575,6 +575,9 @@ var CascadeEnvironment = function (goldenContainer) {
   this.engravingMode = false;
   this.engravingSelectedFaceIndex = -1;
   this.engravingFaceOverlay = null;
+  this.engravingImageOverlay = null;
+  this.engravingImageData = null;
+  this.engravingFaceData = null;
   
   this.goldenContainer.getElement().get(0).addEventListener('mousemove', (event) => {
     this.mouse.x =   ( event.offsetX / this.goldenContainer.width  ) * 2 - 1;
@@ -726,6 +729,9 @@ var CascadeEnvironment = function (goldenContainer) {
             }
             
             console.log("Face selected. You can now proceed with image engraving on this face.");
+            
+            // Open the engraving dialog
+            openEngravingDialog();
           } else {
             console.log("Face index is invalid:", faceIndex);
           }
@@ -843,3 +849,58 @@ var CascadeEnvironment = function (goldenContainer) {
   // Initialize the view in-case we're lazy rendering...
   this.environment.renderer.render(this.environment.scene, this.environment.camera);
 }
+
+/** Update the engraving image overlay on the selected face */
+CascadeEnvironment.prototype.updateEngravingImageOverlay = function(scale, posX, posY, rotation, invert, depth) {
+  if (!this.engravingImageData || this.engravingSelectedFaceIndex === -1 || !this.mainObject) {
+    return;
+  }
+
+  // Remove previous image overlay
+  if (this.engravingImageOverlay) {
+    this.mainObject.remove(this.engravingImageOverlay);
+    this.engravingImageOverlay = null;
+  }
+
+  // For now, create a simple textured plane overlay on the face
+  // This is a placeholder - actual engraving would modify geometry
+  if (this.engravingFaceData) {
+    const texture = new THREE.TextureLoader().load(this.engravingImageData);
+    texture.wrapS = THREE.ClampToEdgeWrapping;
+    texture.wrapT = THREE.ClampToEdgeWrapping;
+    
+    const material = new THREE.MeshBasicMaterial({
+      map: texture,
+      transparent: true,
+      opacity: 0.8,
+      side: THREE.DoubleSide
+    });
+    
+    // Create a simple plane geometry for the overlay
+    const geometry = new THREE.PlaneGeometry(10 * scale, 10 * scale);
+    this.engravingImageOverlay = new THREE.Mesh(geometry, material);
+    
+    // Position the overlay on the face (simplified positioning)
+    this.engravingImageOverlay.position.set(posX, posY, 0.02); // Slight offset to prevent z-fighting
+    this.engravingImageOverlay.rotation.z = (rotation * Math.PI) / 180;
+    
+    this.mainObject.add(this.engravingImageOverlay);
+    this.environment.viewDirty = true;
+  }
+};
+
+/** Clear engraving overlays */
+CascadeEnvironment.prototype.clearEngravingOverlays = function() {
+  if (this.engravingFaceOverlay) {
+    this.mainObject.remove(this.engravingFaceOverlay);
+    this.engravingFaceOverlay = null;
+  }
+  if (this.engravingImageOverlay) {
+    this.mainObject.remove(this.engravingImageOverlay);
+    this.engravingImageOverlay = null;
+  }
+  this.engravingSelectedFaceIndex = -1;
+  this.engravingImageData = null;
+  this.engravingFaceData = null;
+  this.environment.viewDirty = true;
+};

@@ -615,10 +615,7 @@ function clearExternalFiles() {
         threejsViewport.environment.viewDirty = true;
         
         // Clear engraving overlays
-        threejsViewport.engravingFaceOverlay = null;
-        threejsViewport.engravingImageOverlay = null;
-        threejsViewport.engravingFaceData = null;
-        threejsViewport.engravingSelectedFaceIndex = -1;
+        threejsViewport.clearEngravingOverlays();
     }
     // Reset the file input value so files can be re-uploaded
     const fileInput = document.getElementById('files');
@@ -719,4 +716,133 @@ function isArrayLike(item) {
           (item.length - 1) in item
         )
     );
+}
+
+/** Open the engraving dialog */
+function openEngravingDialog() {
+    const dialog = document.getElementById('engravingDialog');
+    if (dialog) {
+        dialog.style.display = 'block';
+        // Ensure controls are hidden initially
+        const controls = document.getElementById('engravingControls');
+        if (controls) controls.style.display = 'none';
+        // Disable apply button
+        const applyBtn = document.getElementById('applyEngravingBtn');
+        if (applyBtn) applyBtn.disabled = true;
+    }
+}
+
+/** Close the engraving dialog */
+function closeEngravingDialog() {
+    const dialog = document.getElementById('engravingDialog');
+    if (dialog) {
+        dialog.style.display = 'none';
+        // Clear any uploaded image
+        const imagePreview = document.getElementById('imagePreview');
+        const previewImg = document.getElementById('previewImg');
+        const uploadBox = document.getElementById('uploadBox');
+        
+        if (uploadBox) uploadBox.style.display = 'block'; // Show upload box again
+        if (imagePreview) imagePreview.style.display = 'none';
+        if (previewImg) previewImg.src = '';
+        // Reset file input
+        const fileInput = document.getElementById('engravingImageInput');
+        if (fileInput) fileInput.value = '';
+        // Hide controls
+        const controls = document.getElementById('engravingControls');
+        if (controls) controls.style.display = 'none';
+        // Clear engraving overlays
+        if (threejsViewport) {
+            threejsViewport.clearEngravingOverlays();
+        }
+    }
+}
+
+/** Handle engraving image upload */
+function handleEngravingImageUpload(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    
+    // Validate file type
+    const validTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/svg+xml'];
+    if (!validTypes.includes(file.type)) {
+        console.log('Please select a valid image file (PNG, JPG, or SVG).');
+        return;
+    }
+    
+    // Read the file
+    const reader = new FileReader();
+    reader.onload = function(e) {
+        const imagePreview = document.getElementById('imagePreview');
+        const previewImg = document.getElementById('previewImg');
+        const uploadBox = document.getElementById('uploadBox');
+        
+        if (previewImg) {
+            previewImg.src = e.target.result;
+            // Store the image data for later use
+            threejsViewport.engravingImageData = e.target.result;
+        }
+        
+        // Hide upload box and show preview
+        if (uploadBox) uploadBox.style.display = 'none';
+        if (imagePreview) imagePreview.style.display = 'block';
+        
+        // Show the controls section
+        const controls = document.getElementById('engravingControls');
+        if (controls) {
+            controls.style.display = 'block';
+        }
+        
+        // Enable apply button
+        const applyBtn = document.getElementById('applyEngravingBtn');
+        if (applyBtn) applyBtn.disabled = false;
+        
+        console.log('Image uploaded successfully. Adjust parameters and apply engraving.');
+    };
+    reader.readAsDataURL(file);
+}
+
+/** Sync control values between slider and input */
+function syncControl(param, value) {
+    const sliderId = param + 'Slider';
+    const valueId = param + 'Value';
+    
+    const slider = document.getElementById(sliderId);
+    const input = document.getElementById(valueId);
+    
+    if (slider && input) {
+        slider.value = value;
+        input.value = value;
+    }
+}
+
+/** Update engraving preview */
+function updateEngravingPreview() {
+    if (!threejsViewport || !threejsViewport.engravingImageData || threejsViewport.engravingSelectedFaceIndex === -1) {
+        return;
+    }
+    
+    // Get current parameter values
+    const scale = parseFloat(document.getElementById('scaleValue').value) / 100;
+    const posX = parseFloat(document.getElementById('posXValue').value);
+    const posY = parseFloat(document.getElementById('posYValue').value);
+    const depth = parseFloat(document.getElementById('depthValue').value);
+    const rotation = parseFloat(document.getElementById('rotationValue').value);
+    const invert = document.getElementById('invertImage').checked;
+    
+    // Update the engraving overlay
+    threejsViewport.updateEngravingImageOverlay(scale, posX, posY, rotation, invert, depth);
+}
+
+/** Apply the engraving */
+function applyEngraving() {
+    if (!threejsViewport || !threejsViewport.engravingImageData || threejsViewport.engravingSelectedFaceIndex === -1) {
+        console.log('No image or face selected for engraving.');
+        return;
+    }
+    
+    console.log('Applying engraving...');
+    // TODO: Implement actual geometry modification
+    // For now, just close the dialog
+    closeEngravingDialog();
 }
