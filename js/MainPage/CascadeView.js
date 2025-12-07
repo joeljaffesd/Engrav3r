@@ -1030,12 +1030,16 @@ CascadeEnvironment.prototype.updateEngravingImageOverlay = function(scale, posX,
   // Apply rotation around the face normal
   this.engravingImageOverlay.rotateOnWorldAxis(faceNormal, (rotation * Math.PI) / 180);
   
+  // Store base quaternion before any additional transformations
+  const baseQuaternion = this.engravingImageOverlay.quaternion.clone();
+  
   // Add slight offset to prevent z-fighting
   this.engravingImageOverlay.position.add(faceNormal.clone().multiplyScalar(0.01));
   
   // Store current transform for dragging
   this.engravingImageOverlay.userData = {
     basePosition: faceCenter.clone(),
+    baseQuaternion: baseQuaternion,
     faceNormal: faceNormal.clone(),
     tangent: faceTangent.clone(),
     bitangent: faceBitangent.clone(),
@@ -1059,6 +1063,353 @@ CascadeEnvironment.prototype.updateEngravingImageOverlay = function(scale, posX,
   
   // Setup transform gizmo for interactive positioning
   this.setupEngravingTransformGizmo();
+  
+  // Create initial extrusion preview
+  const depthInput = document.getElementById('depthValue');
+  if (depthInput) {
+    this.updateEngravingExtrusion(parseFloat(depthInput.value) || 2);
+  }
+};
+
+/** Update the engraving extrusion solid preview */
+CascadeEnvironment.prototype.updateEngravingExtrusion = function(depth) {
+  if (!this.engravingImageOverlay || !this.engravingImageData || !this.engravingFaceData) {
+    return;
+  }
+  
+  const userData = this.engravingImageOverlay.userData;
+  if (!userData) return;
+  
+  // If extrusion mesh already exists, just update Z scale instead of regenerating
+  if (this.engravingExtrusionMesh && this.engravingExtrusionMesh.userData.baseDepth) {
+    const baseDepth = this.engravingExtrusionMesh.userData.baseDepth;
+    const newZScale = depth / baseDepth;
+    this.engravingExtrusionMesh.scale.z = newZScale;
+    
+    // Update position offset for new depth
+    const oldDepth = this.engravingExtrusionMesh.userData.baseDepth * this.engravingExtrusionMesh.scale.z;
+    const normal = userData.faceNormal.clone();
+    
+    // Recalculate position based on new depth
+    this.engravingExtrusionMesh.position.copy(this.engravingImageOverlay.position);
+    this.engravingExtrusionMesh.position.add(normal.clone().multiplyScalar(-depth / 2 + 0.01));
+    
+    // Update stored current depth
+    this.engravingExtrusionMesh.userData.depth = depth;
+    
+    this.environment.viewDirty = true;
+    return;
+  }
+  
+  // Remove previous extrusion mesh if exists
+  if (this.engravingExtrusionMesh) {
+    this.mainObject.remove(this.engravingExtrusionMesh);
+    this.engravingExtrusionMesh = null;
+  }
+  
+  // Get overlay dimensions
+  const overlayWidth = userData.tangentWidth * userData.scale;
+  const overlayHeight = userData.bitangentHeight * userData.scale;
+  
+  // Check if we have pixel data for heightmap-based extrusion
+  const hasHeightmapData = this.engravingPixelData && this.engravingImageWidth && this.engravingImageHeight;
+  const invert = document.getElementById('invertImage')?.checked || false;
+  
+  let geometry;
+  
+  if (hasHeightmapData) {
+    // Create a displaced plane geometry based on the image heightmap
+    geometry = this.createHeightmapGeometry(
+      overlayWidth, 
+      overlayHeight, 
+      depth,
+      this.engravingPixelData,
+      this.engravingImageWidth,
+      this.engravingImageHeight,
+      invert
+    );
+  } else {
+    // Fallback to simple box if no pixel data
+    geometry = new THREE.BoxGeometry(overlayWidth, overlayHeight, depth);
+  }
+  
+  // Create material - semi-transparent red to show what will be cut
+  // Use texture from the image for better visualization
+  const texture = new THREE.TextureLoader().load(this.engravingImageData);
+  const material = new THREE.MeshBasicMaterial({
+    map: texture,
+    color: 0xff6666,
+    transparent: true,
+    opacity: 0.8,
+    side: THREE.DoubleSide
+  });
+  
+  this.engravingExtrusionMesh = new THREE.Mesh(geometry, material);
+  
+  // Copy position and rotation from the image overlay
+  this.engravingExtrusionMesh.position.copy(this.engravingImageOverlay.position);
+  this.engravingExtrusionMesh.quaternion.copy(this.engravingImageOverlay.quaternion);
+  this.engravingExtrusionMesh.scale.copy(this.engravingImageOverlay.scale);
+  
+  // Offset by half the depth in the negative normal direction (into the object)
+  const normal = userData.faceNormal.clone();
+  this.engravingExtrusionMesh.position.add(normal.multiplyScalar(-depth / 2 + 0.01));
+  
+  // Store depth for later use (baseDepth is the original geometry depth, depth is current)
+  this.engravingExtrusionMesh.userData = {
+    baseDepth: depth,  // Original geometry depth (for Z scale calculations)
+    depth: depth,      // Current effective depth
+    faceNormal: userData.faceNormal.clone()
+  };
+  
+  this.mainObject.add(this.engravingExtrusionMesh);
+  
+  // Attach gizmo to the extrusion mesh instead of the flat overlay
+  if (this.engravingTransformGizmo) {
+    this.engravingTransformGizmo.attach(this.engravingExtrusionMesh);
+  }
+  
+  // Hide the flat image overlay since we now show the 3D extrusion
+  this.engravingImageOverlay.visible = false;
+  
+  this.environment.viewDirty = true;
+  console.log('Extrusion preview created with depth:', depth, 'hasHeightmap:', hasHeightmapData);
+};
+
+/** Create a heightmap-displaced geometry from image pixel data */
+CascadeEnvironment.prototype.createHeightmapGeometry = function(width, height, depth, pixelData, imgWidth, imgHeight, invert) {
+  // Create a plane geometry with sufficient subdivisions
+  const segmentsX = Math.min(imgWidth, 100);  // Limit for performance
+  const segmentsY = Math.min(imgHeight, 100);
+  
+  const geometry = new THREE.PlaneGeometry(width, height, segmentsX, segmentsY);
+  const positions = geometry.attributes.position.array;
+  
+  // Create heightmap from pixel data (grayscale)
+  const heightmap = new Float32Array((segmentsX + 1) * (segmentsY + 1));
+  
+  for (let j = 0; j <= segmentsY; j++) {
+    for (let i = 0; i <= segmentsX; i++) {
+      // Map grid position to image position
+      const imgX = Math.floor((i / segmentsX) * (imgWidth - 1));
+      const imgY = Math.floor((j / segmentsY) * (imgHeight - 1));
+      const pixelIndex = (imgY * imgWidth + imgX) * 4;
+      
+      // Get grayscale value (luminance)
+      const r = pixelData[pixelIndex];
+      const g = pixelData[pixelIndex + 1];
+      const b = pixelData[pixelIndex + 2];
+      const a = pixelData[pixelIndex + 3] / 255; // Alpha
+      
+      // Calculate luminance
+      let gray = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      
+      // Apply alpha (transparent areas should be "high" - not cut)
+      gray = gray * a + (1 - a);
+      
+      // Invert if needed (dark areas become deep)
+      if (invert) {
+        gray = 1 - gray;
+      }
+      
+      const idx = j * (segmentsX + 1) + i;
+      heightmap[idx] = gray;
+    }
+  }
+  
+  // Now create extruded geometry by creating two surfaces and connecting them
+  // Top surface (at z=0) and bottom surface (displaced by heightmap)
+  
+  const extrudedPositions = [];
+  const extrudedIndices = [];
+  const extrudedUVs = [];
+  
+  const cols = segmentsX + 1;
+  const rows = segmentsY + 1;
+  
+  // Create top surface vertices (flat, at z = depth/2)
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      const x = (i / segmentsX - 0.5) * width;
+      const y = (j / segmentsY - 0.5) * height;
+      const z = depth / 2;
+      
+      extrudedPositions.push(x, y, z);
+      extrudedUVs.push(i / segmentsX, 1 - j / segmentsY);
+    }
+  }
+  
+  // Create bottom surface vertices (displaced by heightmap)
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      const x = (i / segmentsX - 0.5) * width;
+      const y = (j / segmentsY - 0.5) * height;
+      const heightValue = heightmap[j * cols + i];
+      const z = -depth / 2 - heightValue * depth * 0.5; // Displace into object based on darkness
+      
+      extrudedPositions.push(x, y, z);
+      extrudedUVs.push(i / segmentsX, 1 - j / segmentsY);
+    }
+  }
+  
+  const topOffset = 0;
+  const bottomOffset = rows * cols;
+  
+  // Create top surface triangles
+  for (let j = 0; j < segmentsY; j++) {
+    for (let i = 0; i < segmentsX; i++) {
+      const a = topOffset + j * cols + i;
+      const b = topOffset + j * cols + i + 1;
+      const c = topOffset + (j + 1) * cols + i;
+      const d = topOffset + (j + 1) * cols + i + 1;
+      
+      extrudedIndices.push(a, c, b);
+      extrudedIndices.push(b, c, d);
+    }
+  }
+  
+  // Create bottom surface triangles (reversed winding)
+  for (let j = 0; j < segmentsY; j++) {
+    for (let i = 0; i < segmentsX; i++) {
+      const a = bottomOffset + j * cols + i;
+      const b = bottomOffset + j * cols + i + 1;
+      const c = bottomOffset + (j + 1) * cols + i;
+      const d = bottomOffset + (j + 1) * cols + i + 1;
+      
+      extrudedIndices.push(a, b, c);
+      extrudedIndices.push(b, d, c);
+    }
+  }
+  
+  // Create side walls (connecting top and bottom)
+  // Left edge
+  for (let j = 0; j < segmentsY; j++) {
+    const tl = topOffset + j * cols;
+    const bl = bottomOffset + j * cols;
+    const tr = topOffset + (j + 1) * cols;
+    const br = bottomOffset + (j + 1) * cols;
+    extrudedIndices.push(tl, bl, tr);
+    extrudedIndices.push(tr, bl, br);
+  }
+  
+  // Right edge
+  for (let j = 0; j < segmentsY; j++) {
+    const tl = topOffset + j * cols + segmentsX;
+    const bl = bottomOffset + j * cols + segmentsX;
+    const tr = topOffset + (j + 1) * cols + segmentsX;
+    const br = bottomOffset + (j + 1) * cols + segmentsX;
+    extrudedIndices.push(tl, tr, bl);
+    extrudedIndices.push(tr, br, bl);
+  }
+  
+  // Top edge
+  for (let i = 0; i < segmentsX; i++) {
+    const tl = topOffset + i;
+    const bl = bottomOffset + i;
+    const tr = topOffset + i + 1;
+    const br = bottomOffset + i + 1;
+    extrudedIndices.push(tl, tr, bl);
+    extrudedIndices.push(tr, br, bl);
+  }
+  
+  // Bottom edge
+  for (let i = 0; i < segmentsX; i++) {
+    const tl = topOffset + segmentsY * cols + i;
+    const bl = bottomOffset + segmentsY * cols + i;
+    const tr = topOffset + segmentsY * cols + i + 1;
+    const br = bottomOffset + segmentsY * cols + i + 1;
+    extrudedIndices.push(tl, bl, tr);
+    extrudedIndices.push(tr, bl, br);
+  }
+  
+  // Create BufferGeometry
+  const extrudedGeometry = new THREE.BufferGeometry();
+  extrudedGeometry.setAttribute('position', new THREE.Float32BufferAttribute(extrudedPositions, 3));
+  extrudedGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(extrudedUVs, 2));
+  extrudedGeometry.setIndex(extrudedIndices);
+  extrudedGeometry.computeVertexNormals();
+  
+  return extrudedGeometry;
+};
+
+/** Get extrusion data for the CAD worker to perform boolean cut */
+CascadeEnvironment.prototype.getEngravingExtrusionData = function(depth, invert) {
+  if (!this.engravingExtrusionMesh || !this.engravingFaceData || !this.engravingImageOverlay) {
+    console.error('Missing engraving data');
+    return null;
+  }
+  
+  const userData = this.engravingImageOverlay.userData;
+  const extrusionMesh = this.engravingExtrusionMesh;
+  
+  // Get the world transform of the extrusion
+  extrusionMesh.updateMatrixWorld(true);
+  const worldMatrix = extrusionMesh.matrixWorld.clone();
+  
+  // Extract position, rotation, scale from the extrusion mesh
+  const position = new THREE.Vector3();
+  const quaternion = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+  worldMatrix.decompose(position, quaternion, scale);
+  
+  // Calculate dimensions - use baseDepth * scale.z for depth
+  // (the depth parameter from slider already reflects current depth, but we use baseDepth * scale for accuracy)
+  const overlayWidth = userData.tangentWidth * userData.scale * scale.x;
+  const overlayHeight = userData.bitangentHeight * userData.scale * scale.y;
+  const baseDepth = extrusionMesh.userData.baseDepth || depth;
+  const extrusionDepth = baseDepth * scale.z;
+  
+  // Convert quaternion to axis-angle for OpenCascade
+  const axis = new THREE.Vector3();
+  const angle = 2 * Math.acos(quaternion.w);
+  if (angle > 0.001) {
+    const s = Math.sqrt(1 - quaternion.w * quaternion.w);
+    axis.set(quaternion.x / s, quaternion.y / s, quaternion.z / s);
+  } else {
+    axis.set(0, 0, 1);
+  }
+  
+  // Build extrusion data for the CAD worker
+  const extrusionData = {
+    // Box dimensions
+    width: overlayWidth,
+    height: overlayHeight,
+    depth: extrusionDepth,
+    
+    // Transform - convert from Three.js to OpenCascade coordinates (Y-up to Z-up)
+    position: {
+      x: position.x,
+      y: -position.z,  // Swap Y and Z for OCC
+      z: position.y
+    },
+    rotation: {
+      axis: { x: axis.x, y: -axis.z, z: axis.y },
+      angle: angle * (180 / Math.PI)
+    },
+    
+    // Image data for heightmap-based engraving
+    imageData: this.engravingImageData,
+    invert: invert,
+    
+    // Heightmap pixel data for detailed engraving
+    hasHeightmap: !!(this.engravingPixelData && this.engravingImageWidth && this.engravingImageHeight),
+    pixelData: this.engravingPixelData ? Array.from(this.engravingPixelData) : null,
+    imageWidth: this.engravingImageWidth || 0,
+    imageHeight: this.engravingImageHeight || 0,
+    
+    // Face normal for proper orientation
+    faceNormal: {
+      x: userData.faceNormal.x,
+      y: -userData.faceNormal.z,
+      z: userData.faceNormal.y
+    }
+  };
+  
+  console.log('Extrusion data prepared:', {
+    ...extrusionData,
+    pixelData: extrusionData.pixelData ? `[${extrusionData.pixelData.length} bytes]` : null
+  });
+  return extrusionData;
 };
 
 /** Update engraving depth preview */
@@ -1176,6 +1527,10 @@ CascadeEnvironment.prototype.clearEngravingOverlays = function() {
     this.mainObject.remove(this.engravingDepthPreview);
     this.engravingDepthPreview = null;
   }
+  if (this.engravingExtrusionMesh) {
+    this.mainObject.remove(this.engravingExtrusionMesh);
+    this.engravingExtrusionMesh = null;
+  }
   
   // Remove transform gizmo
   this.removeEngravingTransformGizmo();
@@ -1183,6 +1538,9 @@ CascadeEnvironment.prototype.clearEngravingOverlays = function() {
   this.engravingSelectedFaceIndex = -1;
   this.engravingImageData = null;
   this.engravingFaceData = null;
+  this.engravingPixelData = null;
+  this.engravingImageWidth = 0;
+  this.engravingImageHeight = 0;
   
   this.environment.viewDirty = true;
 };
@@ -1224,15 +1582,19 @@ CascadeEnvironment.prototype.setupEngravingTransformGizmo = function() {
   
   // Sync UI controls when gizmo changes
   this.engravingTransformGizmo.addEventListener('change', function() {
-    if (!self.engravingImageOverlay || !self.engravingImageOverlay.userData) return;
+    // Use extrusion mesh if available, otherwise use image overlay
+    const targetMesh = self.engravingExtrusionMesh || self.engravingImageOverlay;
+    if (!targetMesh) return;
     
-    const userData = self.engravingImageOverlay.userData;
+    // Get userData from image overlay (it has the face data)
+    const userData = self.engravingImageOverlay ? self.engravingImageOverlay.userData : null;
+    if (!userData) return;
+    
     const basePos = userData.basePosition;
-    const currentPos = self.engravingImageOverlay.position.clone();
+    const currentPos = targetMesh.position.clone();
     
-    // Calculate offset from base position (excluding z-fighting offset)
+    // Calculate offset from base position
     const offset = currentPos.clone().sub(basePos);
-    offset.sub(userData.faceNormal.clone().multiplyScalar(0.01)); // Remove z-offset
     
     // Project offset onto tangent/bitangent to get 2D position
     const posX = (offset.dot(userData.tangent) / userData.tangentWidth) * 100;
@@ -1244,25 +1606,41 @@ CascadeEnvironment.prototype.setupEngravingTransformGizmo = function() {
     if (posXInput) posXInput.value = posX.toFixed(1);
     if (posYInput) posYInput.value = posY.toFixed(1);
     
-    // Get rotation around face normal (Z-axis in local space)
-    const euler = self.engravingImageOverlay.rotation.clone();
-    // The rotation value is stored in the overlay's userData
-    // For simplicity, we'll calculate it from the quaternion
+    // Get rotation - use the target mesh's quaternion
     const rotationInput = document.getElementById('rotationValue');
     if (rotationInput) {
-      // Extract rotation around the normal axis
-      const q = self.engravingImageOverlay.quaternion;
+      const q = targetMesh.quaternion;
       const rotationDeg = 2 * Math.atan2(q.z, q.w) * (180 / Math.PI);
-      // Normalize to 0-360
       const normalizedRotation = ((rotationDeg % 360) + 360) % 360;
       rotationInput.value = normalizedRotation.toFixed(0);
     }
     
-    // Get scale
+    // Get scale (X/Y for size, Z for depth)
     const scaleInput = document.getElementById('scaleValue');
     if (scaleInput) {
-      const avgScale = (self.engravingImageOverlay.scale.x + self.engravingImageOverlay.scale.y) / 2;
+      const avgScale = (targetMesh.scale.x + targetMesh.scale.y) / 2;
       scaleInput.value = (avgScale * 100).toFixed(0);
+    }
+    
+    // Update depth from Z scale
+    const depthInput = document.getElementById('depthValue');
+    if (depthInput && self.engravingExtrusionMesh && self.engravingExtrusionMesh.userData.baseDepth) {
+      // The Z scale is applied to the base depth
+      const baseDepth = self.engravingExtrusionMesh.userData.baseDepth;
+      const currentDepth = baseDepth * targetMesh.scale.z;
+      depthInput.value = currentDepth.toFixed(1);
+      // Update stored current depth
+      self.engravingExtrusionMesh.userData.depth = currentDepth;
+    }
+    
+    // Sync image overlay with extrusion mesh if both exist
+    if (self.engravingExtrusionMesh && self.engravingImageOverlay) {
+      self.engravingImageOverlay.position.copy(self.engravingExtrusionMesh.position);
+      self.engravingImageOverlay.quaternion.copy(self.engravingExtrusionMesh.quaternion);
+      self.engravingImageOverlay.scale.copy(self.engravingExtrusionMesh.scale);
+      // Adjust for depth offset
+      const depthOffset = self.engravingExtrusionMesh.userData.depth / 2 - 0.01;
+      self.engravingImageOverlay.position.add(userData.faceNormal.clone().multiplyScalar(depthOffset));
     }
     
     self.environment.viewDirty = true;
@@ -1273,25 +1651,23 @@ CascadeEnvironment.prototype.setupEngravingTransformGizmo = function() {
     if (!self.engravingTransformGizmo) return;
     
     switch(event.key.toLowerCase()) {
-      case 'w': // Translate mode
+      case 't': // Translate mode
         self.engravingGizmoMode = 'translate';
         self.engravingTransformGizmo.setMode('translate');
         self.updateGizmoModeIndicator('translate');
         break;
-      case 'e': // Rotate mode
+      case 'r': // Rotate mode
         self.engravingGizmoMode = 'rotate';
         self.engravingTransformGizmo.setMode('rotate');
         self.updateGizmoModeIndicator('rotate');
         break;
-      case 'r': // Scale mode
+      case 's': // Scale mode
         self.engravingGizmoMode = 'scale';
         self.engravingTransformGizmo.setMode('scale');
         self.updateGizmoModeIndicator('scale');
         break;
-      case 'x': // Toggle local/world space
-        const currentSpace = self.engravingTransformGizmo.space;
-        const newSpace = currentSpace === 'local' ? 'world' : 'local';
-        self.engravingTransformGizmo.setSpace(newSpace);
+      case 'x': // Reset transform
+        self.resetEngravingTransform();
         break;
     }
     self.environment.viewDirty = true;
@@ -1338,7 +1714,7 @@ CascadeEnvironment.prototype.updateGizmoModeIndicator = function(mode) {
   
   indicator.innerHTML = `
     <strong>Gizmo Mode:</strong> ${modeIcons[mode] || mode}<br>
-    <span style="font-size: 11px; opacity: 0.7;">W: Move | E: Rotate | R: Scale | X: Toggle Space</span>
+    <span style="font-size: 11px; opacity: 0.7;">T: Move | R: Rotate | S: Scale | X: Reset</span>
   `;
   indicator.style.display = 'block';
 };
@@ -1349,6 +1725,66 @@ CascadeEnvironment.prototype.hideGizmoModeIndicator = function() {
   if (indicator) {
     indicator.style.display = 'none';
   }
+};
+
+/** Reset engraving transform to default position */
+CascadeEnvironment.prototype.resetEngravingTransform = function() {
+  if (!this.engravingImageOverlay) return;
+  
+  const userData = this.engravingImageOverlay.userData;
+  if (!userData || !userData.basePosition) return;
+  
+  // Use extrusion mesh if available, otherwise use image overlay
+  const targetMesh = this.engravingExtrusionMesh || this.engravingImageOverlay;
+  if (!targetMesh) return;
+  
+  // Reset position to base position
+  targetMesh.position.copy(userData.basePosition);
+  
+  // Reset rotation to the original face-aligned orientation
+  if (userData.baseQuaternion) {
+    targetMesh.quaternion.copy(userData.baseQuaternion);
+  } else {
+    // Fallback: reconstruct orientation from face data
+    const right = userData.tangent.clone();
+    const up = userData.bitangent.clone();
+    const normal = userData.faceNormal.clone();
+    const matrix = new THREE.Matrix4();
+    matrix.makeBasis(right, up, normal);
+    targetMesh.setRotationFromMatrix(matrix);
+  }
+  
+  // Reset scale to 1
+  targetMesh.scale.set(1, 1, 1);
+  
+  // Update UI inputs
+  const posXInput = document.getElementById('posXValue');
+  const posYInput = document.getElementById('posYValue');
+  const rotationInput = document.getElementById('rotationValue');
+  const scaleInput = document.getElementById('scaleValue');
+  
+  if (posXInput) posXInput.value = '0.0';
+  if (posYInput) posYInput.value = '0.0';
+  if (rotationInput) rotationInput.value = '0';
+  if (scaleInput) scaleInput.value = '100';
+  
+  // Sync image overlay with extrusion mesh if both exist
+  if (this.engravingExtrusionMesh && this.engravingImageOverlay) {
+    this.engravingImageOverlay.position.copy(this.engravingExtrusionMesh.position);
+    this.engravingImageOverlay.quaternion.copy(this.engravingExtrusionMesh.quaternion);
+    this.engravingImageOverlay.scale.copy(this.engravingExtrusionMesh.scale);
+    // Adjust for depth offset
+    const depthOffset = this.engravingExtrusionMesh.userData.depth / 2 - 0.01;
+    this.engravingImageOverlay.position.add(userData.faceNormal.clone().multiplyScalar(depthOffset));
+  }
+  
+  // Update gizmo attachment if needed
+  if (this.engravingTransformGizmo) {
+    this.engravingTransformGizmo.attach(targetMesh);
+  }
+  
+  this.environment.viewDirty = true;
+  console.log('Engraving transform reset to default');
 };
 
 /** Remove transform gizmo */

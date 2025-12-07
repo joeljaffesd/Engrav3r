@@ -773,36 +773,120 @@ function handleEngravingImageUpload(event) {
     // Read the file
     const reader = new FileReader();
     reader.onload = function(e) {
-        const imagePreview = document.getElementById('imagePreview');
-        const previewImg = document.getElementById('previewImg');
-        const uploadBox = document.getElementById('uploadBox');
+        const imageData = e.target.result;
+        const isSVG = file.type === 'image/svg+xml';
         
-        if (previewImg) {
-            previewImg.src = e.target.result;
-            // Store the image data for later use
-            threejsViewport.engravingImageData = e.target.result;
+        if (isSVG) {
+            // Rasterize SVG to PNG using canvas
+            rasterizeSVG(imageData, function(rasterizedData, pixelData, width, height) {
+                processEngravingImage(rasterizedData, pixelData, width, height);
+            });
+        } else {
+            // For raster images, load and extract pixel data
+            loadImagePixelData(imageData, function(rasterizedData, pixelData, width, height) {
+                processEngravingImage(rasterizedData, pixelData, width, height);
+            });
         }
-        
-        // Hide upload box and show preview
-        if (uploadBox) uploadBox.style.display = 'none';
-        if (imagePreview) imagePreview.style.display = 'block';
-        
-        // Show the controls section
-        const controls = document.getElementById('engravingControls');
-        if (controls) {
-            controls.style.display = 'block';
-        }
-        
-        // Enable begin button
-        const beginBtn = document.getElementById('beginEngravingBtn');
-        if (beginBtn) beginBtn.disabled = false;
-        
-        console.log('Image uploaded successfully. Adjust parameters and apply engraving.');
-        
-        // Update the preview immediately after upload
-        updateEngravingPreview();
     };
     reader.readAsDataURL(file);
+}
+
+/** Rasterize SVG to PNG using canvas */
+function rasterizeSVG(svgDataUrl, callback) {
+    const img = new Image();
+    img.onload = function() {
+        // Create canvas with appropriate size (scale up for detail)
+        const scale = 2; // 2x resolution for better detail
+        const width = img.width * scale || 512;
+        const height = img.height * scale || 512;
+        
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        
+        // Fill with white background (for proper heightmap)
+        ctx.fillStyle = 'white';
+        ctx.fillRect(0, 0, width, height);
+        
+        // Draw the SVG
+        ctx.drawImage(img, 0, 0, width, height);
+        
+        // Get pixel data for heightmap
+        const imageData = ctx.getImageData(0, 0, width, height);
+        const pixelData = imageData.data;
+        
+        // Convert to PNG data URL
+        const pngDataUrl = canvas.toDataURL('image/png');
+        
+        console.log('SVG rasterized to', width, 'x', height, 'pixels');
+        callback(pngDataUrl, pixelData, width, height);
+    };
+    img.onerror = function() {
+        console.error('Failed to load SVG for rasterization');
+    };
+    img.src = svgDataUrl;
+}
+
+/** Load raster image and extract pixel data */
+function loadImagePixelData(imageDataUrl, callback) {
+    const img = new Image();
+    img.onload = function() {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const ctx = canvas.getContext('2d');
+        
+        // Draw the image
+        ctx.drawImage(img, 0, 0);
+        
+        // Get pixel data for heightmap
+        const imageData = ctx.getImageData(0, 0, img.width, img.height);
+        const pixelData = imageData.data;
+        
+        console.log('Image loaded:', img.width, 'x', img.height, 'pixels');
+        callback(imageDataUrl, pixelData, img.width, img.height);
+    };
+    img.onerror = function() {
+        console.error('Failed to load image');
+    };
+    img.src = imageDataUrl;
+}
+
+/** Process the engraving image (common path for both SVG and raster) */
+function processEngravingImage(imageDataUrl, pixelData, width, height) {
+    const imagePreview = document.getElementById('imagePreview');
+    const previewImg = document.getElementById('previewImg');
+    const uploadBox = document.getElementById('uploadBox');
+    
+    if (previewImg) {
+        previewImg.src = imageDataUrl;
+        // Store the image data for later use
+        threejsViewport.engravingImageData = imageDataUrl;
+        // Store pixel data and dimensions for heightmap
+        threejsViewport.engravingPixelData = pixelData;
+        threejsViewport.engravingImageWidth = width;
+        threejsViewport.engravingImageHeight = height;
+    }
+    
+    // Hide upload box and show preview
+    if (uploadBox) uploadBox.style.display = 'none';
+    if (imagePreview) imagePreview.style.display = 'block';
+    
+    // Show the controls section
+    const controls = document.getElementById('engravingControls');
+    if (controls) {
+        controls.style.display = 'block';
+    }
+    
+    // Enable engrave button
+    const engraveBtn = document.getElementById('engraveBtn');
+    if (engraveBtn) engraveBtn.disabled = false;
+    
+    console.log('Image processed successfully. Adjust parameters and apply engraving.');
+    
+    // Update the preview immediately after upload
+    updateEngravingPreview();
 }
 
 /** Sync control values */
@@ -831,6 +915,79 @@ function updateEngravingPreview() {
     // Update the engraving overlay
     threejsViewport.updateEngravingImageOverlay(scale, posX, posY, rotation, invert);
 }
+
+/** Update engraving extrusion depth */
+function updateEngravingExtrusion() {
+    if (!threejsViewport || !threejsViewport.engravingImageOverlay) {
+        return;
+    }
+    
+    const depth = parseFloat(document.getElementById('depthValue').value) || 2;
+    
+    // Update the extrusion solid preview
+    threejsViewport.updateEngravingExtrusion(depth);
+}
+
+/** Perform the engraving operation (boolean cut) */
+function performEngraving() {
+    if (!threejsViewport || !threejsViewport.engravingImageData || threejsViewport.engravingSelectedFaceIndex === -1) {
+        console.log('No image or face selected for engraving.');
+        return;
+    }
+    
+    const depth = parseFloat(document.getElementById('depthValue').value) || 2;
+    const invert = document.getElementById('invertImage').checked;
+    
+    console.log('Performing engraving with depth:', depth);
+    
+    // Show progress indicator
+    const engraveBtn = document.getElementById('engraveBtn');
+    if (engraveBtn) {
+        engraveBtn.disabled = true;
+        engraveBtn.textContent = '⏳ Engraving...';
+    }
+    
+    // Get the extrusion mesh data from the viewport
+    const extrusionData = threejsViewport.getEngravingExtrusionData(depth, invert);
+    
+    if (!extrusionData) {
+        console.error('Failed to get extrusion data');
+        if (engraveBtn) {
+            engraveBtn.disabled = false;
+            engraveBtn.textContent = '✂️ Engrave';
+        }
+        return;
+    }
+    
+    // Send to CAD worker for boolean operation
+    cadWorker.postMessage({
+        type: 'performEngraving',
+        payload: extrusionData
+    });
+}
+
+/** Handle engraving result from CAD worker */
+messageHandlers["engravingComplete"] = function(payload) {
+    console.log('Engraving complete:', payload);
+    
+    const engraveBtn = document.getElementById('engraveBtn');
+    
+    if (payload.success) {
+        // Close the dialog
+        closeEngravingDialog();
+        
+        // The CAD worker will have already updated the shape and re-rendered
+        console.log('Engraving applied successfully!');
+    } else {
+        console.error('Engraving failed:', payload.error);
+        alert('Engraving failed: ' + payload.error);
+    }
+    
+    if (engraveBtn) {
+        engraveBtn.disabled = false;
+        engraveBtn.textContent = '✂️ Engrave';
+    }
+};
 
 /** Begin the engraving process - move to depth preview */
 function beginEngraving() {

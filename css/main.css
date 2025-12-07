@@ -383,6 +383,24 @@
   cursor: not-allowed;
 }
 
+/* Engrave button special styling */
+#engraveBtn {
+  background: linear-gradient(135deg, #ff6b35, #f72585);
+  font-weight: bold;
+  font-size: 15px;
+  padding: 12px 24px;
+}
+
+#engraveBtn:hover:not(:disabled) {
+  background: linear-gradient(135deg, #ff7f50, #ff49a3);
+  transform: scale(1.02);
+}
+
+#engraveBtn:disabled {
+  background: #333;
+  transform: none;
+}
+
 /* Calculation Status */
 .calculation-status {
   display: flex;

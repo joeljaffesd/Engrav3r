@@ -146,11 +146,26 @@
                                 Invert Image (engrave dark areas)
                             </label>
                         </div>
+                        
+                        <hr style="margin: 15px 0; border-color: #444;">
+                        <h3>Extrusion</h3>
+                        
+                        <div class="control-group">
+                            <label>Depth (mm)</label>
+                            <input type="number" id="depthValue" min="0.1" max="20" value="2" step="0.1" oninput="updateEngravingExtrusion();">
+                        </div>
+                        
+                        <div class="control-group">
+                            <label style="font-size: 11px; opacity: 0.7;">
+                                Use the gizmo (W: Move, E: Rotate, R: Scale) to position the extrusion.<br>
+                                Move it into the object to set engraving depth.
+                            </label>
+                        </div>
                     </div>
                 </div>
                 <div class="engraving-dialog-footer">
                     <button class="btn-cancel" onclick="closeEngravingDialog();">Cancel</button>
-                    <button class="btn-apply" id="beginEngravingBtn" onclick="beginEngraving();" disabled>Begin Engraving</button>
+                    <button class="btn-apply" id="engraveBtn" onclick="performEngraving();" disabled>✂️ Engrave</button>
                 </div>
             </div>
         </div>
