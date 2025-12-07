@@ -930,13 +930,14 @@ function updateEngravingExtrusion() {
 
 /** Perform the engraving operation (boolean cut) */
 function performEngraving() {
+    console.log('=== performEngraving START ===');
+    
     if (!threejsViewport || !threejsViewport.engravingImageData || threejsViewport.engravingSelectedFaceIndex === -1) {
         console.log('No image or face selected for engraving.');
         return;
     }
     
     const depth = parseFloat(document.getElementById('depthValue').value) || 2;
-    const invert = document.getElementById('invertImage').checked;
     
     console.log('Performing engraving with depth:', depth);
     
@@ -948,7 +949,7 @@ function performEngraving() {
     }
     
     // Get the extrusion mesh data from the viewport
-    const extrusionData = threejsViewport.getEngravingExtrusionData(depth, invert);
+    const extrusionData = threejsViewport.getEngravingExtrusionData(depth);
     
     if (!extrusionData) {
         console.error('Failed to get extrusion data');
@@ -959,11 +960,15 @@ function performEngraving() {
         return;
     }
     
+    console.log('Sending engraving data to worker:', extrusionData);
+    
     // Send to CAD worker for boolean operation
-    cadWorker.postMessage({
+    cascadeStudioWorker.postMessage({
         type: 'performEngraving',
         payload: extrusionData
     });
+    
+    console.log('=== performEngraving END ===');
 }
 
 /** Handle engraving result from CAD worker */

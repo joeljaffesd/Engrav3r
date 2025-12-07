@@ -114,8 +114,16 @@ var CascadeEnvironment = function (goldenContainer) {
 
   // A callback to load the Triangulated Shape from the Worker and add it to the Scene
   messageHandlers["combineAndRenderShapes"] = ([[facelist, edgelist],sceneOptions]) => {
+    console.log("=== combineAndRenderShapes received ===");
+    console.log("Facelist:", facelist ? facelist.length + " faces" : "null");
+    console.log("Edgelist:", edgelist ? edgelist.length + " edges" : "null");
+    console.log("SceneOptions:", sceneOptions);
+    
     window.workerWorking = false;     // Untick this flag to allow Evaluations again
-    if (!facelist) { return;}  // Do nothing if the results are null
+    if (!facelist) { 
+      console.log("No facelist, returning early");
+      return;
+    }  // Do nothing if the results are null
 
     // Clear engraving overlay when loading new model
     if (this.engravingFaceOverlay) {
@@ -1104,27 +1112,14 @@ CascadeEnvironment.prototype.updateEngravingExtrusion = function(depth) {
   const overlayWidth = userData.tangentWidth * userData.scale;
   const overlayHeight = userData.bitangentHeight * userData.scale;
   
-  // Check if we have pixel data for heightmap-based extrusion
-  const hasHeightmapData = this.engravingPixelData && this.engravingImageWidth && this.engravingImageHeight;
-  const invert = document.getElementById('invertImage')?.checked || false;
+  // Use simple box geometry for the engraving tool preview
+  // The box is centered at origin in X/Y and extends from 0 to depth in Z
+  // (so scaling Z grows it in the direction the user expects)
+  const geometry = new THREE.BoxGeometry(overlayWidth, overlayHeight, depth);
+  // Shift geometry so base is at z=0 and it extends in +Z
+  geometry.translate(0, 0, depth / 2);
   
-  let geometry;
-  
-  if (hasHeightmapData) {
-    // Create a displaced plane geometry based on the image heightmap
-    geometry = this.createHeightmapGeometry(
-      overlayWidth, 
-      overlayHeight, 
-      depth,
-      this.engravingPixelData,
-      this.engravingImageWidth,
-      this.engravingImageHeight,
-      invert
-    );
-  } else {
-    // Fallback to simple box if no pixel data
-    geometry = new THREE.BoxGeometry(overlayWidth, overlayHeight, depth);
-  }
+  console.log('Creating box preview:', overlayWidth, 'x', overlayHeight, 'x', depth);
   
   // Create material - semi-transparent red to show what will be cut
   // Use texture from the image for better visualization
@@ -1167,7 +1162,7 @@ CascadeEnvironment.prototype.updateEngravingExtrusion = function(depth) {
   this.engravingImageOverlay.visible = false;
   
   this.environment.viewDirty = true;
-  console.log('Extrusion preview created with depth:', depth, 'hasHeightmap:', hasHeightmapData);
+  console.log('Extrusion preview created with depth:', depth);
 };
 
 /** Create a heightmap-displaced geometry from image pixel data */
@@ -1326,41 +1321,55 @@ CascadeEnvironment.prototype.createHeightmapGeometry = function(width, height, d
 };
 
 /** Get extrusion data for the CAD worker to perform boolean cut */
-CascadeEnvironment.prototype.getEngravingExtrusionData = function(depth, invert) {
+CascadeEnvironment.prototype.getEngravingExtrusionData = function(depth) {
+  console.log('=== getEngravingExtrusionData START ===');
+  
   if (!this.engravingExtrusionMesh || !this.engravingFaceData || !this.engravingImageOverlay) {
-    console.error('Missing engraving data');
+    console.error('Missing engraving data:', {
+      hasMesh: !!this.engravingExtrusionMesh,
+      hasFaceData: !!this.engravingFaceData,
+      hasOverlay: !!this.engravingImageOverlay
+    });
     return null;
   }
   
   const userData = this.engravingImageOverlay.userData;
   const extrusionMesh = this.engravingExtrusionMesh;
   
-  // Get the world transform of the extrusion
-  extrusionMesh.updateMatrixWorld(true);
-  const worldMatrix = extrusionMesh.matrixWorld.clone();
+  // Get the LOCAL transform of the extrusion mesh (relative to mainObject)
+  // mainObject is rotated -90° around X to display OCC's Z-up as Three.js's Y-up
+  // So the mesh's local coordinates ARE in OCC's coordinate system
+  const position = extrusionMesh.position.clone();
+  const quaternion = extrusionMesh.quaternion.clone();
+  const scale = extrusionMesh.scale.clone();
   
-  // Extract position, rotation, scale from the extrusion mesh
-  const position = new THREE.Vector3();
-  const quaternion = new THREE.Quaternion();
-  const scale = new THREE.Vector3();
-  worldMatrix.decompose(position, quaternion, scale);
+  console.log('Mesh local position:', position);
+  console.log('Mesh local quaternion:', quaternion);
+  console.log('Mesh local scale:', scale);
   
-  // Calculate dimensions - use baseDepth * scale.z for depth
-  // (the depth parameter from slider already reflects current depth, but we use baseDepth * scale for accuracy)
+  // Calculate dimensions
   const overlayWidth = userData.tangentWidth * userData.scale * scale.x;
   const overlayHeight = userData.bitangentHeight * userData.scale * scale.y;
   const baseDepth = extrusionMesh.userData.baseDepth || depth;
   const extrusionDepth = baseDepth * scale.z;
   
+  console.log('Dimensions:', overlayWidth, 'x', overlayHeight, 'x', extrusionDepth);
+  
   // Convert quaternion to axis-angle for OpenCascade
   const axis = new THREE.Vector3();
-  const angle = 2 * Math.acos(quaternion.w);
+  const angle = 2 * Math.acos(Math.min(1, Math.max(-1, quaternion.w)));
   if (angle > 0.001) {
     const s = Math.sqrt(1 - quaternion.w * quaternion.w);
     axis.set(quaternion.x / s, quaternion.y / s, quaternion.z / s);
   } else {
     axis.set(0, 0, 1);
   }
+  
+  console.log('Rotation axis:', axis, 'angle:', angle * (180 / Math.PI), 'degrees');
+  
+  // Face normal in OCC coordinates (same as mesh local coords)
+  const faceNormal = userData.faceNormal.clone();
+  console.log('Face normal:', faceNormal);
   
   // Build extrusion data for the CAD worker
   const extrusionData = {
@@ -1369,39 +1378,21 @@ CascadeEnvironment.prototype.getEngravingExtrusionData = function(depth, invert)
     height: overlayHeight,
     depth: extrusionDepth,
     
-    // Transform - convert from Three.js to OpenCascade coordinates (Y-up to Z-up)
-    position: {
-      x: position.x,
-      y: -position.z,  // Swap Y and Z for OCC
-      z: position.y
-    },
+    // Position in OCC coordinates (mesh local position is already in OCC coords)
+    position: { x: position.x, y: position.y, z: position.z },
+    
+    // Rotation as axis-angle
     rotation: {
-      axis: { x: axis.x, y: -axis.z, z: axis.y },
+      axis: { x: axis.x, y: axis.y, z: axis.z },
       angle: angle * (180 / Math.PI)
     },
     
-    // Image data for heightmap-based engraving
-    imageData: this.engravingImageData,
-    invert: invert,
-    
-    // Heightmap pixel data for detailed engraving
-    hasHeightmap: !!(this.engravingPixelData && this.engravingImageWidth && this.engravingImageHeight),
-    pixelData: this.engravingPixelData ? Array.from(this.engravingPixelData) : null,
-    imageWidth: this.engravingImageWidth || 0,
-    imageHeight: this.engravingImageHeight || 0,
-    
-    // Face normal for proper orientation
-    faceNormal: {
-      x: userData.faceNormal.x,
-      y: -userData.faceNormal.z,
-      z: userData.faceNormal.y
-    }
+    // Face normal for proper tool orientation
+    faceNormal: { x: faceNormal.x, y: faceNormal.y, z: faceNormal.z }
   };
   
-  console.log('Extrusion data prepared:', {
-    ...extrusionData,
-    pixelData: extrusionData.pixelData ? `[${extrusionData.pixelData.length} bytes]` : null
-  });
+  console.log('Extrusion data prepared:', extrusionData);
+  console.log('=== getEngravingExtrusionData END ===');
   return extrusionData;
 };
 

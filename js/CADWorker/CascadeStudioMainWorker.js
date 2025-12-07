@@ -136,7 +136,8 @@ messageHandlers["combineAndRenderShapes"] = combineAndRenderShapes;
 
 /** Perform engraving boolean cut operation */
 function performEngraving(payload) {
-  console.log("Performing engraving with payload:", payload);
+  console.log("=== performEngraving START ===");
+  console.log("Payload received:", JSON.stringify(payload, null, 2));
   
   try {
     postMessage({ "type": "Progress", "payload": { "opNumber": opNumber++, "opType": "Creating Engraving Tool" } });
@@ -145,26 +146,27 @@ function performEngraving(payload) {
     const height = payload.height;
     const depth = payload.depth;
     
-    let engravingTool;
+    console.log("Tool dimensions:", width, "x", height, "x", depth);
     
-    // Check if we have heightmap data for detailed engraving
-    if (payload.hasHeightmap && payload.pixelData && payload.imageWidth && payload.imageHeight) {
-      console.log("Creating heightmap-based engraving tool");
-      engravingTool = createHeightmapEngravingTool(payload);
-    } else {
-      console.log("Creating simple box engraving tool");
-      // Create a simple box shape for the engraving tool
-      engravingTool = new oc.BRepPrimAPI_MakeBox(width, height, depth).Shape();
-      
-      // Center the box
-      let centerTransform = new oc.gp_Trsf();
-      centerTransform.SetTranslation(new oc.gp_Vec(-width/2, -height/2, -depth/2));
-      let centerLoc = new oc.TopLoc_Location(centerTransform);
-      engravingTool = engravingTool.Moved(centerLoc);
-    }
+    // Step 1: Create a simple box for the engraving tool
+    // Box is created from (0,0,0) to (width, height, depth)
+    console.log("Creating box...");
+    let engravingTool = new oc.BRepPrimAPI_MakeBox(width, height, depth).Shape();
+    console.log("Box created, IsNull:", engravingTool.IsNull());
     
-    // Apply rotation if specified
-    if (payload.rotation && payload.rotation.angle !== 0) {
+    // Step 2: Center the box in X and Y, and shift so base is at Z=0
+    // After this, box spans from (-width/2, -height/2, 0) to (width/2, height/2, depth)
+    console.log("Centering box...");
+    let centerTransform = new oc.gp_Trsf();
+    centerTransform.SetTranslation(new oc.gp_Vec(-width/2, -height/2, 0));
+    let centerLoc = new oc.TopLoc_Location(centerTransform);
+    engravingTool = engravingTool.Moved(centerLoc);
+    console.log("Box centered");
+    
+    // Step 3: Apply rotation to align with face orientation
+    // The rotation aligns the tool's local Z-axis with the face normal
+    if (payload.rotation && Math.abs(payload.rotation.angle) > 0.001) {
+      console.log("Applying rotation:", payload.rotation);
       let rotTransform = new oc.gp_Trsf();
       let axis = new oc.gp_Ax1(
         new oc.gp_Pnt(0, 0, 0),
@@ -173,48 +175,87 @@ function performEngraving(payload) {
       rotTransform.SetRotation(axis, payload.rotation.angle * Math.PI / 180);
       let rotLoc = new oc.TopLoc_Location(rotTransform);
       engravingTool = engravingTool.Moved(rotLoc);
+      console.log("Rotation applied");
+    } else {
+      console.log("No rotation needed (angle ~0)");
     }
     
-    // Apply translation to final position
+    // Step 4: Translate to position
+    // The position is the center of the face in OCC coordinates
+    // We need to offset inward (opposite to face normal) so the tool cuts into the object
+    const faceNormal = payload.faceNormal || { x: 0, y: 0, z: 1 };
+    const inwardOffset = depth / 2; // Push tool halfway into the object
+    
+    const finalPos = {
+      x: payload.position.x - faceNormal.x * inwardOffset,
+      y: payload.position.y - faceNormal.y * inwardOffset,
+      z: payload.position.z - faceNormal.z * inwardOffset
+    };
+    
+    console.log("Face normal:", faceNormal);
+    console.log("Original position:", payload.position);
+    console.log("Inward offset:", inwardOffset);
+    console.log("Final position:", finalPos);
+    
     let transTransform = new oc.gp_Trsf();
-    transTransform.SetTranslation(new oc.gp_Vec(
-      payload.position.x,
-      payload.position.y,
-      payload.position.z
-    ));
+    transTransform.SetTranslation(new oc.gp_Vec(finalPos.x, finalPos.y, finalPos.z));
     let transLoc = new oc.TopLoc_Location(transTransform);
     engravingTool = engravingTool.Moved(transLoc);
+    console.log("Translation applied");
     
+    // Step 5: Perform the boolean cut
     postMessage({ "type": "Progress", "payload": { "opNumber": opNumber++, "opType": "Performing Boolean Cut" } });
     
-    // Perform the boolean cut on the current shape
+    console.log("Checking currentShape...");
     if (!currentShape || currentShape.IsNull()) {
-      throw new Error("No shape loaded to engrave");
+      throw new Error("No shape loaded to engrave. currentShape is null or undefined.");
     }
+    console.log("currentShape is valid, IsNull:", currentShape.IsNull());
     
-    // Perform the difference operation
+    // Count faces before cut
+    let faceCountBefore = 0;
+    ForEachFace(currentShape, () => { faceCountBefore++; });
+    console.log("Faces before cut:", faceCountBefore);
+    
+    console.log("Performing BRepAlgoAPI_Cut...");
     let differenceCut = new oc.BRepAlgoAPI_Cut(currentShape, engravingTool);
     differenceCut.SetFuzzyValue(0.01);
     differenceCut.Build();
-    
-    if (!differenceCut.IsDone()) {
-      throw new Error("Boolean cut operation failed");
-    }
+    console.log("Cut operation built");
     
     let resultShape = differenceCut.Shape();
+    console.log("Result shape obtained, IsNull:", resultShape.IsNull());
     
-    // Clean up the result
-    let fusor = new oc.ShapeUpgrade_UnifySameDomain(resultShape);
-    fusor.Build();
-    resultShape = fusor.Shape();
+    if (resultShape.IsNull()) {
+      throw new Error("Boolean cut produced null result");
+    }
     
-    // Update the current shape
+    // Count faces after cut
+    let faceCountAfter = 0;
+    ForEachFace(resultShape, () => { faceCountAfter++; });
+    console.log("Faces after cut:", faceCountAfter);
+    console.log("Face count changed by:", faceCountAfter - faceCountBefore);
+    
+    // Step 6: Clean up the result (merge same-domain faces)
+    console.log("Cleaning up result with UnifySameDomain...");
+    try {
+      let fusor = new oc.ShapeUpgrade_UnifySameDomain(resultShape);
+      fusor.Build();
+      resultShape = fusor.Shape();
+      console.log("Cleanup complete");
+    } catch (e) {
+      console.log("UnifySameDomain failed (non-critical):", e.message);
+    }
+    
+    // Step 7: Update the current shape and scene
+    console.log("Updating currentShape and sceneShapes...");
     currentShape = resultShape;
     sceneShapes = [currentShape];
     
+    // Step 8: Re-mesh and send to display
     postMessage({ "type": "Progress", "payload": { "opNumber": opNumber++, "opType": "Updating Display" } });
     
-    // Re-mesh and render the updated shape
+    console.log("Re-meshing result...");
     let fullShapeEdgeHashes = {};
     let fullShapeFaceHashes = {};
     Object.assign(fullShapeEdgeHashes, ForEachEdge(currentShape, (index, edge) => { }));
@@ -223,14 +264,15 @@ function performEngraving(payload) {
     });
     
     let facesAndEdges = ShapeToMesh(currentShape, 0.1, fullShapeEdgeHashes, fullShapeFaceHashes);
-    sceneShapes = [];
+    console.log("Mesh created with", facesAndEdges[0].length, "faces and", facesAndEdges[1].length, "edges");
     
     postMessage({ "type": "Progress", "payload": { "opNumber": opNumber, "opType": "" } });
     
     // Send the updated mesh back
+    console.log("Sending updated mesh to main thread...");
     postMessage({
       type: "combineAndRenderShapes",
-      payload: [facesAndEdges, {}]
+      payload: [facesAndEdges, { groundPlaneVisible: true, gridVisible: true }]
     });
     
     // Notify success
@@ -239,10 +281,12 @@ function performEngraving(payload) {
       payload: { success: true }
     });
     
-    console.log("Engraving completed successfully");
+    console.log("=== performEngraving SUCCESS ===");
     
   } catch (error) {
-    console.error("Engraving error:", error);
+    console.error("=== performEngraving ERROR ===");
+    console.error("Error:", error.message);
+    console.error("Stack:", error.stack);
     postMessage({ "type": "Progress", "payload": { "opNumber": opNumber, "opType": "" } });
     postMessage({
       type: "engravingComplete",
