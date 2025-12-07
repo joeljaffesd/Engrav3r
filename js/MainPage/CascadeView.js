@@ -578,6 +578,8 @@ var CascadeEnvironment = function (goldenContainer) {
   this.engravingImageOverlay = null;
   this.engravingImageData = null;
   this.engravingFaceData = null;
+  this.engravingTransformGizmo = null;
+  this.engravingGizmoMode = 'translate';
   
   this.goldenContainer.getElement().get(0).addEventListener('mousemove', (event) => {
     this.mouse.x =   ( event.offsetX / this.goldenContainer.width  ) * 2 - 1;
@@ -1055,8 +1057,8 @@ CascadeEnvironment.prototype.updateEngravingImageOverlay = function(scale, posX,
   });
   this.environment.viewDirty = true;
   
-  // Enable dragging if not already enabled
-  this.setupEngravingDragHandlers();
+  // Setup transform gizmo for interactive positioning
+  this.setupEngravingTransformGizmo();
 };
 
 /** Update engraving depth preview */
@@ -1174,114 +1176,196 @@ CascadeEnvironment.prototype.clearEngravingOverlays = function() {
     this.mainObject.remove(this.engravingDepthPreview);
     this.engravingDepthPreview = null;
   }
+  
+  // Remove transform gizmo
+  this.removeEngravingTransformGizmo();
+  
   this.engravingSelectedFaceIndex = -1;
   this.engravingImageData = null;
   this.engravingFaceData = null;
-  this.isDraggingEngraving = false;
-  this.dragStartPos = null;
-  this.dragHandlersSetup = false;
-  
-  // Remove drag event listeners
-  if (this.engravingDragHandlers) {
-    const viewport = this.goldenContainer.getElement().get(0);
-    viewport.removeEventListener('mousedown', this.engravingDragHandlers.mouseDown);
-    viewport.removeEventListener('mousemove', this.engravingDragHandlers.mouseMove);
-    viewport.removeEventListener('mouseup', this.engravingDragHandlers.mouseUp);
-    this.engravingDragHandlers = null;
-  }
   
   this.environment.viewDirty = true;
 };
 
-/** Setup drag handlers for engraving overlay */
-CascadeEnvironment.prototype.setupEngravingDragHandlers = function() {
-  if (!this.engravingImageOverlay || this.dragHandlersSetup) return;
+/** Setup transform gizmo for engraving overlay */
+CascadeEnvironment.prototype.setupEngravingTransformGizmo = function() {
+  if (!this.engravingImageOverlay) return;
   
-  this.isDraggingEngraving = false;
-  this.dragStartPos = null;
-  this.dragHandlersSetup = true;
+  // Remove existing gizmo if any
+  this.removeEngravingTransformGizmo();
   
-  const viewport = this.goldenContainer.getElement().get(0);
+  // Create TransformControls
+  this.engravingTransformGizmo = new THREE.TransformControls(
+    this.environment.camera,
+    this.environment.renderer.domElement
+  );
   
-  // Mouse down handler for starting drag
-  const mouseDownHandler = (event) => {
-    if (!this.engravingImageOverlay) return;
-    
-    // Check if clicking on the engraving overlay
-    this.raycaster.setFromCamera(this.mouse, this.environment.camera);
-    const intersects = this.raycaster.intersectObject(this.engravingImageOverlay);
-    
-    if (intersects.length > 0) {
-      event.preventDefault();
-      this.isDraggingEngraving = true;
-      this.dragStartPos = { x: event.clientX, y: event.clientY };
-      this.dragStartOverlayPos = this.engravingImageOverlay.position.clone();
-      viewport.style.cursor = 'grabbing';
-    }
-  };
+  // Configure the gizmo
+  this.engravingTransformGizmo.setMode(this.engravingGizmoMode || 'translate');
+  this.engravingTransformGizmo.setSpace('local');
+  this.engravingTransformGizmo.setTranslationSnap(0.1);
+  this.engravingTransformGizmo.setRotationSnap(THREE.MathUtils.degToRad(5));
+  this.engravingTransformGizmo.setScaleSnap(0.05);
   
-  // Mouse move handler for dragging
-  const mouseMoveHandler = (event) => {
-    if (!this.isDraggingEngraving || !this.engravingImageOverlay || !this.engravingFaceData) return;
+  // Attach to the engraving overlay
+  this.engravingTransformGizmo.attach(this.engravingImageOverlay);
+  
+  // Add to scene
+  this.environment.scene.add(this.engravingTransformGizmo);
+  
+  // Store reference to this for event handlers
+  const self = this;
+  
+  // Handle dragging state to disable orbit controls
+  this.engravingTransformGizmo.addEventListener('dragging-changed', function(event) {
+    self.environment.controls.enabled = !event.value;
+    self.environment.viewDirty = true;
+  });
+  
+  // Sync UI controls when gizmo changes
+  this.engravingTransformGizmo.addEventListener('change', function() {
+    if (!self.engravingImageOverlay || !self.engravingImageOverlay.userData) return;
     
-    event.preventDefault();
-    
-    // Calculate mouse movement in screen space
-    const deltaX = event.clientX - this.dragStartPos.x;
-    const deltaY = event.clientY - this.dragStartPos.y;
-    
-    // Convert screen space movement to world space movement
-    const camera = this.environment.camera;
-    const distance = camera.position.distanceTo(this.engravingFaceData.center);
-    const screenHeight = window.innerHeight;
-    const worldDeltaX = (deltaX / screenHeight) * distance * camera.fov * (Math.PI / 180) * 0.5;
-    const worldDeltaY = (deltaY / screenHeight) * distance * camera.fov * (Math.PI / 180) * 0.5;
-    
-    // Move overlay along face plane
-    const userData = this.engravingImageOverlay.userData;
-    const newPosition = this.dragStartOverlayPos.clone();
-    
-    // Apply movement in the face's tangent space
-    newPosition.add(userData.tangent.clone().multiplyScalar(worldDeltaX));
-    newPosition.add(userData.bitangent.clone().multiplyScalar(-worldDeltaY)); // Y is inverted in screen space
-    
-    this.engravingImageOverlay.position.copy(newPosition);
-    
-    // Update position controls
+    const userData = self.engravingImageOverlay.userData;
     const basePos = userData.basePosition;
-    const offset = newPosition.clone().sub(basePos);
+    const currentPos = self.engravingImageOverlay.position.clone();
+    
+    // Calculate offset from base position (excluding z-fighting offset)
+    const offset = currentPos.clone().sub(basePos);
+    offset.sub(userData.faceNormal.clone().multiplyScalar(0.01)); // Remove z-offset
+    
+    // Project offset onto tangent/bitangent to get 2D position
     const posX = (offset.dot(userData.tangent) / userData.tangentWidth) * 100;
     const posY = (offset.dot(userData.bitangent) / userData.bitangentHeight) * 100;
     
-    // Update the input fields
-    const posXValue = document.getElementById('posXValue');
-    const posYValue = document.getElementById('posYValue');
+    // Update position inputs
+    const posXInput = document.getElementById('posXValue');
+    const posYInput = document.getElementById('posYValue');
+    if (posXInput) posXInput.value = posX.toFixed(1);
+    if (posYInput) posYInput.value = posY.toFixed(1);
     
-    if (posXValue) posXValue.value = posX.toFixed(1);
-    if (posYValue) posYValue.value = posY.toFixed(1);
-    
-    this.environment.viewDirty = true;
-  };
-  
-  // Mouse up handler for ending drag
-  const mouseUpHandler = (event) => {
-    if (this.isDraggingEngraving) {
-      this.isDraggingEngraving = false;
-      this.dragStartPos = null;
-      this.dragStartOverlayPos = null;
-      viewport.style.cursor = 'default';
+    // Get rotation around face normal (Z-axis in local space)
+    const euler = self.engravingImageOverlay.rotation.clone();
+    // The rotation value is stored in the overlay's userData
+    // For simplicity, we'll calculate it from the quaternion
+    const rotationInput = document.getElementById('rotationValue');
+    if (rotationInput) {
+      // Extract rotation around the normal axis
+      const q = self.engravingImageOverlay.quaternion;
+      const rotationDeg = 2 * Math.atan2(q.z, q.w) * (180 / Math.PI);
+      // Normalize to 0-360
+      const normalizedRotation = ((rotationDeg % 360) + 360) % 360;
+      rotationInput.value = normalizedRotation.toFixed(0);
     }
+    
+    // Get scale
+    const scaleInput = document.getElementById('scaleValue');
+    if (scaleInput) {
+      const avgScale = (self.engravingImageOverlay.scale.x + self.engravingImageOverlay.scale.y) / 2;
+      scaleInput.value = (avgScale * 100).toFixed(0);
+    }
+    
+    self.environment.viewDirty = true;
+  });
+  
+  // Setup keyboard shortcuts for gizmo modes
+  this.engravingGizmoKeyHandler = function(event) {
+    if (!self.engravingTransformGizmo) return;
+    
+    switch(event.key.toLowerCase()) {
+      case 'w': // Translate mode
+        self.engravingGizmoMode = 'translate';
+        self.engravingTransformGizmo.setMode('translate');
+        self.updateGizmoModeIndicator('translate');
+        break;
+      case 'e': // Rotate mode
+        self.engravingGizmoMode = 'rotate';
+        self.engravingTransformGizmo.setMode('rotate');
+        self.updateGizmoModeIndicator('rotate');
+        break;
+      case 'r': // Scale mode
+        self.engravingGizmoMode = 'scale';
+        self.engravingTransformGizmo.setMode('scale');
+        self.updateGizmoModeIndicator('scale');
+        break;
+      case 'x': // Toggle local/world space
+        const currentSpace = self.engravingTransformGizmo.space;
+        const newSpace = currentSpace === 'local' ? 'world' : 'local';
+        self.engravingTransformGizmo.setSpace(newSpace);
+        break;
+    }
+    self.environment.viewDirty = true;
   };
   
-  // Add event listeners
-  viewport.addEventListener('mousedown', mouseDownHandler);
-  viewport.addEventListener('mousemove', mouseMoveHandler);
-  viewport.addEventListener('mouseup', mouseUpHandler);
+  window.addEventListener('keydown', this.engravingGizmoKeyHandler);
   
-  // Store handlers for cleanup
-  this.engravingDragHandlers = {
-    mouseDown: mouseDownHandler,
-    mouseMove: mouseMoveHandler,
-    mouseUp: mouseUpHandler
+  // Show gizmo mode indicator
+  this.updateGizmoModeIndicator(this.engravingGizmoMode || 'translate');
+  
+  console.log('Transform gizmo attached to engraving overlay');
+  this.environment.viewDirty = true;
+};
+
+/** Update gizmo mode indicator in UI */
+CascadeEnvironment.prototype.updateGizmoModeIndicator = function(mode) {
+  let indicator = document.getElementById('gizmoModeIndicator');
+  if (!indicator) {
+    // Create indicator if it doesn't exist
+    indicator = document.createElement('div');
+    indicator.id = 'gizmoModeIndicator';
+    indicator.style.cssText = `
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0, 0, 0, 0.8);
+      color: white;
+      padding: 10px 20px;
+      border-radius: 5px;
+      font-family: Consolas, monospace;
+      font-size: 14px;
+      z-index: 1000;
+      pointer-events: none;
+    `;
+    document.body.appendChild(indicator);
+  }
+  
+  const modeIcons = {
+    'translate': '⬌ Move',
+    'rotate': '↻ Rotate', 
+    'scale': '⤢ Scale'
   };
+  
+  indicator.innerHTML = `
+    <strong>Gizmo Mode:</strong> ${modeIcons[mode] || mode}<br>
+    <span style="font-size: 11px; opacity: 0.7;">W: Move | E: Rotate | R: Scale | X: Toggle Space</span>
+  `;
+  indicator.style.display = 'block';
+};
+
+/** Hide gizmo mode indicator */
+CascadeEnvironment.prototype.hideGizmoModeIndicator = function() {
+  const indicator = document.getElementById('gizmoModeIndicator');
+  if (indicator) {
+    indicator.style.display = 'none';
+  }
+};
+
+/** Remove transform gizmo */
+CascadeEnvironment.prototype.removeEngravingTransformGizmo = function() {
+  if (this.engravingTransformGizmo) {
+    this.engravingTransformGizmo.detach();
+    this.environment.scene.remove(this.engravingTransformGizmo);
+    this.engravingTransformGizmo.dispose();
+    this.engravingTransformGizmo = null;
+  }
+  
+  // Remove keyboard handler
+  if (this.engravingGizmoKeyHandler) {
+    window.removeEventListener('keydown', this.engravingGizmoKeyHandler);
+    this.engravingGizmoKeyHandler = null;
+  }
+  
+  // Hide mode indicator
+  this.hideGizmoModeIndicator();
 };
