@@ -1086,15 +1086,8 @@ CascadeEnvironment.prototype.updateEngravingExtrusion = function(depth) {
     const newZScale = depth / baseDepth;
     this.engravingExtrusionMesh.scale.z = newZScale;
     
-    // Update position offset for new depth
-    const oldDepth = this.engravingExtrusionMesh.userData.baseDepth * this.engravingExtrusionMesh.scale.z;
-    const normal = userData.faceNormal.clone();
-    
-    // Recalculate position based on new depth
-    this.engravingExtrusionMesh.position.copy(this.engravingImageOverlay.position);
-    this.engravingExtrusionMesh.position.add(normal.clone().multiplyScalar(-depth / 2 + 0.01));
-    
-    // Update stored current depth
+    // Position doesn't need to change since the geometry base stays at z=0
+    // Just update the stored current depth
     this.engravingExtrusionMesh.userData.depth = depth;
     
     this.environment.viewDirty = true;
@@ -1151,9 +1144,10 @@ CascadeEnvironment.prototype.updateEngravingExtrusion = function(depth) {
   this.engravingExtrusionMesh.quaternion.copy(this.engravingImageOverlay.quaternion);
   this.engravingExtrusionMesh.scale.copy(this.engravingImageOverlay.scale);
   
-  // Offset by half the depth in the negative normal direction (into the object)
+  // The heightmap geometry has z=0 at base (on surface) and extends to -depth (into object)
+  // Position the base at the face with a small offset to prevent z-fighting
   const normal = userData.faceNormal.clone();
-  this.engravingExtrusionMesh.position.add(normal.multiplyScalar(-depth / 2 + 0.01));
+  this.engravingExtrusionMesh.position.add(normal.multiplyScalar(0.02));
   
   // Store depth for later use (baseDepth is the original geometry depth, depth is current)
   this.engravingExtrusionMesh.userData = {
@@ -1182,14 +1176,13 @@ CascadeEnvironment.prototype.createHeightmapGeometry = function(width, height, d
   const segmentsX = Math.min(imgWidth, 100);  // Limit for performance
   const segmentsY = Math.min(imgHeight, 100);
   
-  const geometry = new THREE.PlaneGeometry(width, height, segmentsX, segmentsY);
-  const positions = geometry.attributes.position.array;
-  
   // Create heightmap from pixel data (grayscale)
-  const heightmap = new Float32Array((segmentsX + 1) * (segmentsY + 1));
+  const cols = segmentsX + 1;
+  const rows = segmentsY + 1;
+  const heightmap = new Float32Array(rows * cols);
   
-  for (let j = 0; j <= segmentsY; j++) {
-    for (let i = 0; i <= segmentsX; i++) {
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
       // Map grid position to image position
       const imgX = Math.floor((i / segmentsX) * (imgWidth - 1));
       const imgY = Math.floor((j / segmentsY) * (imgHeight - 1));
@@ -1212,40 +1205,40 @@ CascadeEnvironment.prototype.createHeightmapGeometry = function(width, height, d
         gray = 1 - gray;
       }
       
-      const idx = j * (segmentsX + 1) + i;
+      const idx = j * cols + i;
       heightmap[idx] = gray;
     }
   }
   
-  // Now create extruded geometry by creating two surfaces and connecting them
-  // Top surface (at z=0) and bottom surface (displaced by heightmap)
-  
+  // Create extruded geometry - bottom surface is flat (at object surface), top surface is displaced
+  // Dark areas should cut DEEPER into the object, which means extending in -Z (into the object)
   const extrudedPositions = [];
   const extrudedIndices = [];
   const extrudedUVs = [];
   
-  const cols = segmentsX + 1;
-  const rows = segmentsY + 1;
-  
-  // Create top surface vertices (flat, at z = depth/2)
+  // Create top surface vertices (flat at z=0, sits on the object surface)
   for (let j = 0; j < rows; j++) {
     for (let i = 0; i < cols; i++) {
       const x = (i / segmentsX - 0.5) * width;
       const y = (j / segmentsY - 0.5) * height;
-      const z = depth / 2;
+      const z = 0;
       
       extrudedPositions.push(x, y, z);
       extrudedUVs.push(i / segmentsX, 1 - j / segmentsY);
     }
   }
   
-  // Create bottom surface vertices (displaced by heightmap)
+  // Create bottom surface vertices (displaced by heightmap INTO the object, +Z direction for preview)
+  // Note: We use +Z here so that scaling Z makes the preview grow in the intuitive direction
+  // The actual CAD operation will handle the correct direction based on face normal
   for (let j = 0; j < rows; j++) {
     for (let i = 0; i < cols; i++) {
       const x = (i / segmentsX - 0.5) * width;
       const y = (j / segmentsY - 0.5) * height;
       const heightValue = heightmap[j * cols + i];
-      const z = -depth / 2 - heightValue * depth * 0.5; // Displace into object based on darkness
+      // Dark areas (heightValue close to 0 when not inverted) should cut DEEPER
+      // Light areas (heightValue close to 1) should barely cut
+      const z = depth * (1 - heightValue); // Positive Z for intuitive scaling
       
       extrudedPositions.push(x, y, z);
       extrudedUVs.push(i / segmentsX, 1 - j / segmentsY);
@@ -1255,7 +1248,7 @@ CascadeEnvironment.prototype.createHeightmapGeometry = function(width, height, d
   const topOffset = 0;
   const bottomOffset = rows * cols;
   
-  // Create top surface triangles
+  // Create top surface triangles (the heightmap surface)
   for (let j = 0; j < segmentsY; j++) {
     for (let i = 0; i < segmentsX; i++) {
       const a = topOffset + j * cols + i;
@@ -1263,12 +1256,12 @@ CascadeEnvironment.prototype.createHeightmapGeometry = function(width, height, d
       const c = topOffset + (j + 1) * cols + i;
       const d = topOffset + (j + 1) * cols + i + 1;
       
-      extrudedIndices.push(a, c, b);
-      extrudedIndices.push(b, c, d);
+      extrudedIndices.push(a, b, c);
+      extrudedIndices.push(b, d, c);
     }
   }
   
-  // Create bottom surface triangles (reversed winding)
+  // Create bottom surface triangles (flat base, reversed winding)
   for (let j = 0; j < segmentsY; j++) {
     for (let i = 0; i < segmentsX; i++) {
       const a = bottomOffset + j * cols + i;
@@ -1276,50 +1269,50 @@ CascadeEnvironment.prototype.createHeightmapGeometry = function(width, height, d
       const c = bottomOffset + (j + 1) * cols + i;
       const d = bottomOffset + (j + 1) * cols + i + 1;
       
-      extrudedIndices.push(a, b, c);
-      extrudedIndices.push(b, d, c);
+      extrudedIndices.push(a, c, b);
+      extrudedIndices.push(b, c, d);
     }
   }
   
-  // Create side walls (connecting top and bottom)
-  // Left edge
+  // Create side walls connecting top (heightmap) and bottom (flat) surfaces
+  // Left edge (i = 0)
   for (let j = 0; j < segmentsY; j++) {
     const tl = topOffset + j * cols;
     const bl = bottomOffset + j * cols;
     const tr = topOffset + (j + 1) * cols;
     const br = bottomOffset + (j + 1) * cols;
-    extrudedIndices.push(tl, bl, tr);
-    extrudedIndices.push(tr, bl, br);
+    extrudedIndices.push(tl, tr, bl);
+    extrudedIndices.push(tr, br, bl);
   }
   
-  // Right edge
+  // Right edge (i = segmentsX)
   for (let j = 0; j < segmentsY; j++) {
     const tl = topOffset + j * cols + segmentsX;
     const bl = bottomOffset + j * cols + segmentsX;
     const tr = topOffset + (j + 1) * cols + segmentsX;
     const br = bottomOffset + (j + 1) * cols + segmentsX;
-    extrudedIndices.push(tl, tr, bl);
-    extrudedIndices.push(tr, br, bl);
+    extrudedIndices.push(tl, bl, tr);
+    extrudedIndices.push(tr, bl, br);
   }
   
-  // Top edge
+  // Top edge (j = 0)
   for (let i = 0; i < segmentsX; i++) {
     const tl = topOffset + i;
     const bl = bottomOffset + i;
     const tr = topOffset + i + 1;
     const br = bottomOffset + i + 1;
-    extrudedIndices.push(tl, tr, bl);
-    extrudedIndices.push(tr, br, bl);
+    extrudedIndices.push(tl, bl, tr);
+    extrudedIndices.push(tr, bl, br);
   }
   
-  // Bottom edge
+  // Bottom edge (j = segmentsY)
   for (let i = 0; i < segmentsX; i++) {
     const tl = topOffset + segmentsY * cols + i;
     const bl = bottomOffset + segmentsY * cols + i;
     const tr = topOffset + segmentsY * cols + i + 1;
     const br = bottomOffset + segmentsY * cols + i + 1;
-    extrudedIndices.push(tl, bl, tr);
-    extrudedIndices.push(tr, bl, br);
+    extrudedIndices.push(tl, tr, bl);
+    extrudedIndices.push(tr, br, bl);
   }
   
   // Create BufferGeometry
@@ -1637,10 +1630,7 @@ CascadeEnvironment.prototype.setupEngravingTransformGizmo = function() {
     if (self.engravingExtrusionMesh && self.engravingImageOverlay) {
       self.engravingImageOverlay.position.copy(self.engravingExtrusionMesh.position);
       self.engravingImageOverlay.quaternion.copy(self.engravingExtrusionMesh.quaternion);
-      self.engravingImageOverlay.scale.copy(self.engravingExtrusionMesh.scale);
-      // Adjust for depth offset
-      const depthOffset = self.engravingExtrusionMesh.userData.depth / 2 - 0.01;
-      self.engravingImageOverlay.position.add(userData.faceNormal.clone().multiplyScalar(depthOffset));
+      self.engravingImageOverlay.scale.set(self.engravingExtrusionMesh.scale.x, self.engravingExtrusionMesh.scale.y, 1);
     }
     
     self.environment.viewDirty = true;
@@ -1772,10 +1762,14 @@ CascadeEnvironment.prototype.resetEngravingTransform = function() {
   if (this.engravingExtrusionMesh && this.engravingImageOverlay) {
     this.engravingImageOverlay.position.copy(this.engravingExtrusionMesh.position);
     this.engravingImageOverlay.quaternion.copy(this.engravingExtrusionMesh.quaternion);
-    this.engravingImageOverlay.scale.copy(this.engravingExtrusionMesh.scale);
-    // Adjust for depth offset
-    const depthOffset = this.engravingExtrusionMesh.userData.depth / 2 - 0.01;
-    this.engravingImageOverlay.position.add(userData.faceNormal.clone().multiplyScalar(depthOffset));
+    this.engravingImageOverlay.scale.set(this.engravingExtrusionMesh.scale.x, this.engravingExtrusionMesh.scale.y, 1);
+  }
+  
+  // Update depth slider to reflect reset (baseDepth * scale.z = baseDepth)
+  const depthInput = document.getElementById('depthValue');
+  if (depthInput && this.engravingExtrusionMesh && this.engravingExtrusionMesh.userData.baseDepth) {
+    depthInput.value = this.engravingExtrusionMesh.userData.baseDepth.toFixed(1);
+    this.engravingExtrusionMesh.userData.depth = this.engravingExtrusionMesh.userData.baseDepth;
   }
   
   // Update gizmo attachment if needed
