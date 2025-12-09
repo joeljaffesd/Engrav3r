@@ -9,8 +9,8 @@ var myLayout, monacoEditor, threejsViewport,
     startup, file = {}, realConsoleLog;
 window.workerWorking = false;
 
-let starterCode = 
-`// Welcome to Cascade Studio!   Here are some useful functions:
+let starterCode =
+    `// Welcome to Cascade Studio!   Here are some useful functions:
 //  Translate(), Rotate(), Scale(), Mirror(), Union(), Difference(), Intersection()
 //  Box(), Sphere(), Cylinder(), Cone(), Text3D(), Polygon()
 //  Offset(), Extrude(), RotatedExtrude(), Revolve(), Pipe(), Loft(), 
@@ -34,24 +34,24 @@ function initialize(projectContent = null) {
     this.searchParams = new URLSearchParams(window.location.search || window.location.hash.substr(1))
 
     // Load the initial Project from - "projectContent", or the URL
-    let loadFromURL     = this.searchParams.has("code")
+    let loadFromURL = this.searchParams.has("code")
     // Set up the Windowing/Docking/Layout System  ---------------------------------------
 
     // Load a project from the Gallery
     if (projectContent) {
         // Destroy old config, load new one
-        if(myLayout != null){
+        if (myLayout != null) {
             myLayout.destroy();
             myLayout = null;
         }
         myLayout = new GoldenLayout(JSON.parse(projectContent));
 
-    // Else load a project from the URL or create a new one from scratch
+        // Else load a project from the URL or create a new one from scratch
     } else {
         let codeStr = starterCode;
         GUIState = {};
         if (loadFromURL) {
-            codeStr  = decode(this.searchParams.get("code"));
+            codeStr = decode(this.searchParams.get("code"));
             GUIState = JSON.parse(decode(this.searchParams.get("gui")));
         }
 
@@ -133,7 +133,7 @@ function initialize(projectContent = null) {
                 for (let i = 0; i < state.code.length; i++) {
                     codeString += state.code[i] + "\n";
                 }
-                codeString = codeString.slice(0,-1);
+                codeString = codeString.slice(0, -1);
                 state.code = codeString;
                 container.setState({ code: codeString });
             }
@@ -163,16 +163,16 @@ function initialize(projectContent = null) {
             let mergedViewState = Object.assign(monacoEditor.saveViewState(), {
                 "contributionsState": {
                     "editor.contrib.folding": {
-                        "collapsedRegions": collapsed, 
+                        "collapsedRegions": collapsed,
                         "lineCount": codeLines.length,
-                        "provider": "indent" 
+                        "provider": "indent"
                     },
-                    "editor.contrib.wordHighlighter": false 
+                    "editor.contrib.wordHighlighter": false
                 }
             });
             monacoEditor.restoreViewState(mergedViewState);
             // End Collapsing All Functions -----------------------------------------------------
-            
+
             /** This function triggers the evaluation of the editor code 
              *  inside the CAD Worker thread.*/
             monacoEditor.evaluateCode = (saveToURL = false) => {
@@ -236,7 +236,7 @@ function initialize(projectContent = null) {
                 // and begin saving them out
                 cascadeStudioWorker.postMessage({
                     "type": "combineAndRenderShapes",
-                // TODO: GUIState[] may be referenced upon transfer and not copied (checkboxes are false after reload although the default is true
+                    // TODO: GUIState[] may be referenced upon transfer and not copied (checkboxes are false after reload although the default is true
                     payload: { maxDeviation: GUIState["MeshRes"], sceneOptions: { groundPlaneVisible: GUIState["GroundPlane?"], gridVisible: GUIState["Grid?"] } }
                 });
 
@@ -248,7 +248,7 @@ function initialize(projectContent = null) {
                 if (saveToURL) {
                     console.log("Saved to URL!"); //Generation Complete! 
                     window.history.replaceState({}, 'Cascade Studio',
-                      new URL(location.pathname + "#code=" + encode(newCode) + "&gui=" + encode(JSON.stringify(GUIState)), location.href).href
+                        new URL(location.pathname + "#code=" + encode(newCode) + "&gui=" + encode(JSON.stringify(GUIState)), location.href).href
                     );
                 }
 
@@ -275,21 +275,21 @@ function initialize(projectContent = null) {
             floatingGUIContainer.className = 'gui-panel';
             floatingGUIContainer.id = "guiPanel";
             container.getElement().get(0).appendChild(floatingGUIContainer);
-            
+
             // Create engraving selection indicator
             let engravingIndicator = document.createElement("div");
             engravingIndicator.className = 'engraving-indicator';
             engravingIndicator.id = "engravingIndicator";
             engravingIndicator.innerHTML = '<div class="title">✓ Face Selected for Engraving</div><div class="info" id="engravingInfo">Face Index: --</div>';
             container.getElement().get(0).appendChild(engravingIndicator);
-            
+
             // Create engraving mode instructions
             let engravingInstructions = document.createElement("div");
             engravingInstructions.className = 'engraving-instructions';
             engravingInstructions.id = "engravingInstructions";
             engravingInstructions.textContent = 'Click on a face to select it for engraving';
             container.getElement().get(0).appendChild(engravingInstructions);
-            
+
             threejsViewport = new CascadeEnvironment(container);
         });
     });
@@ -299,7 +299,7 @@ function initialize(projectContent = null) {
         consoleGolden = container;
         consoleContainer = document.createElement("div");
         container.getElement().get(0).appendChild(consoleContainer);
-        container.getElement().get(0).style.overflow  = 'auto';
+        container.getElement().get(0).style.overflow = 'auto';
         container.getElement().get(0).style.boxShadow = "inset 0px 0px 3px rgba(0,0,0,0.75)";
 
         // This should allow objects with circular references to print to the text console
@@ -335,7 +335,7 @@ function initialize(projectContent = null) {
                 realConsoleLog.apply(console, arguments);
             };
             // Call this console.log when triggered from the WASM
-            messageHandlers["log"  ] = (payload) => { console.log(payload); };
+            messageHandlers["log"] = (payload) => { console.log(payload); };
             messageHandlers["error"] = (payload) => { window.workerWorking = false; console.error(payload); };
 
             // Print Errors in Red
@@ -357,7 +357,7 @@ function initialize(projectContent = null) {
             messageHandlers["Progress"] = (payload) => {
                 // Add a dot to the progress indicator for each progress message we find in the queue
                 consoleContainer.parentElement.lastElementChild.lastElementChild.innerText =
-                    "> Generating Model" + ".".repeat(payload.opNumber) + ((payload.opType)? " ("+payload.opType+")" : "");
+                    "> Generating Model" + ".".repeat(payload.opNumber) + ((payload.opType) ? " (" + payload.opType + ")" : "");
             };
 
             // Print friendly welcoming messages
@@ -389,12 +389,12 @@ function initialize(projectContent = null) {
         startup = function () {
             // Try to restore geometry from localStorage first
             let curState = loadGeometryFromLocalStorage();
-            
+
             // If no localStorage data, try to get from consoleGolden state
             if (!curState) {
                 curState = consoleGolden.getState();
             }
-            
+
             // Reimport any previously imported STEP/IGES Files
             if (curState && Object.keys(curState).length > 0) {
                 console.log("Reloading geometry...");
@@ -498,14 +498,14 @@ function delayReloadEditor() {
 
 async function getNewFileHandle(desc, mime, ext, open = false) {
     const options = {
-      types: [
-        {
-          description: desc,
-          accept: {
-            [mime]: ['.' + ext],
-          },
-        },
-      ],
+        types: [
+            {
+                description: desc,
+                accept: {
+                    [mime]: ['.' + ext],
+                },
+            },
+        ],
     };
     if (open) {
         return await window.showOpenFilePicker(options);
@@ -565,8 +565,8 @@ const loadProject = async () => {
     );
     let fileSystemFile = await file.handle.getFile();
     let jsonContent = await fileSystemFile.text();
-    window.history.replaceState({}, 'Cascade Studio','?');
-    initialize(projectContent=jsonContent);
+    window.history.replaceState({}, 'Cascade Studio', '?');
+    initialize(projectContent = jsonContent);
     codeContainer.setTitle(file.handle.name);
     file.content = monacoEditor.getValue();
 }
@@ -588,10 +588,10 @@ function loadFiles(fileElementID = "files") {
         console.log("Storing loaded files!");
         //console.log(extFiles);
         consoleGolden.setState(extFiles);
-        
+
         // Save to localStorage
         saveGeometryToLocalStorage(extFiles);
-        
+
         // Reset the file input value so the same file can be uploaded again
         fileInput.value = '';
     };
@@ -604,16 +604,16 @@ function clearExternalFiles() {
         "type": "clearExternalFiles"
     });
     consoleGolden.setState({});
-    
+
     // Clear from localStorage
     clearGeometryFromLocalStorage();
-    
+
     // Clear the viewport by removing the main object
     if (threejsViewport && threejsViewport.mainObject) {
         threejsViewport.environment.scene.remove(threejsViewport.mainObject);
         threejsViewport.mainObject = null;
         threejsViewport.environment.viewDirty = true;
-        
+
         // Clear engraving overlays
         threejsViewport.clearEngravingOverlays();
     }
@@ -670,31 +670,31 @@ function startEngravingMode() {
         console.log("Please load or generate a 3D model first.");
         return;
     }
-    
+
     // Toggle engraving mode
     if (threejsViewport.engravingMode) {
         // Disable engraving mode
         threejsViewport.engravingMode = false;
         document.getElementById('engravingButton').classList.remove('active');
-        
+
         // Hide instructions and restore cursor
         const instructions = document.getElementById('engravingInstructions');
         if (instructions) instructions.classList.remove('visible');
         const viewport = threejsViewport.goldenContainer.getElement().get(0);
         viewport.classList.remove('engraving-cursor');
-        
+
         console.log("Engraving mode disabled.");
     } else {
         // Enable engraving mode
         threejsViewport.engravingMode = true;
         document.getElementById('engravingButton').classList.add('active');
-        
+
         // Show instructions and change cursor
         const instructions = document.getElementById('engravingInstructions');
         if (instructions) instructions.classList.add('visible');
         const viewport = threejsViewport.goldenContainer.getElement().get(0);
         viewport.classList.add('engraving-cursor');
-        
+
         console.log("Engraving mode enabled. Click on a planar face to select it.");
     }
 }
@@ -707,13 +707,13 @@ function encode(string) { return encodeURIComponent(window.btoa(RawDeflate.defla
 /** This function returns true if item is indexable like an array. */
 function isArrayLike(item) {
     return (
-        Array.isArray(item) || 
+        Array.isArray(item) ||
         (!!item &&
-          typeof item === "object" &&
-          item.hasOwnProperty("length") && 
-          typeof item.length === "number" && 
-          item.length > 0 && 
-          (item.length - 1) in item
+            typeof item === "object" &&
+            item.hasOwnProperty("length") &&
+            typeof item.length === "number" &&
+            item.length > 0 &&
+            (item.length - 1) in item
         )
     );
 }
@@ -741,7 +741,7 @@ function closeEngravingDialog() {
         const imagePreview = document.getElementById('imagePreview');
         const previewImg = document.getElementById('previewImg');
         const uploadBox = document.getElementById('uploadBox');
-        
+
         if (uploadBox) uploadBox.style.display = 'block'; // Show upload box again
         if (imagePreview) imagePreview.style.display = 'none';
         if (previewImg) previewImg.src = '';
@@ -762,28 +762,28 @@ function closeEngravingDialog() {
 function handleEngravingImageUpload(event) {
     const file = event.target.files[0];
     if (!file) return;
-    
+
     // Validate file type
     const validTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/svg+xml'];
     if (!validTypes.includes(file.type)) {
         console.log('Please select a valid image file (PNG, JPG, or SVG).');
         return;
     }
-    
+
     // Read the file
     const reader = new FileReader();
-    reader.onload = function(e) {
+    reader.onload = function (e) {
         const imageData = e.target.result;
         const isSVG = file.type === 'image/svg+xml';
-        
+
         if (isSVG) {
             // Rasterize SVG to PNG using canvas
-            rasterizeSVG(imageData, function(rasterizedData, pixelData, width, height) {
+            rasterizeSVG(imageData, function (rasterizedData, pixelData, width, height) {
                 processEngravingImage(rasterizedData, pixelData, width, height);
             });
         } else {
             // For raster images, load and extract pixel data
-            loadImagePixelData(imageData, function(rasterizedData, pixelData, width, height) {
+            loadImagePixelData(imageData, function (rasterizedData, pixelData, width, height) {
                 processEngravingImage(rasterizedData, pixelData, width, height);
             });
         }
@@ -794,35 +794,35 @@ function handleEngravingImageUpload(event) {
 /** Rasterize SVG to PNG using canvas */
 function rasterizeSVG(svgDataUrl, callback) {
     const img = new Image();
-    img.onload = function() {
+    img.onload = function () {
         // Create canvas with appropriate size (scale up for detail)
         const scale = 2; // 2x resolution for better detail
         const width = img.width * scale || 512;
         const height = img.height * scale || 512;
-        
+
         const canvas = document.createElement('canvas');
         canvas.width = width;
         canvas.height = height;
         const ctx = canvas.getContext('2d');
-        
+
         // Fill with white background (for proper heightmap)
         ctx.fillStyle = 'white';
         ctx.fillRect(0, 0, width, height);
-        
+
         // Draw the SVG
         ctx.drawImage(img, 0, 0, width, height);
-        
+
         // Get pixel data for heightmap
         const imageData = ctx.getImageData(0, 0, width, height);
         const pixelData = imageData.data;
-        
+
         // Convert to PNG data URL
         const pngDataUrl = canvas.toDataURL('image/png');
-        
+
         console.log('SVG rasterized to', width, 'x', height, 'pixels');
         callback(pngDataUrl, pixelData, width, height);
     };
-    img.onerror = function() {
+    img.onerror = function () {
         console.error('Failed to load SVG for rasterization');
     };
     img.src = svgDataUrl;
@@ -831,23 +831,23 @@ function rasterizeSVG(svgDataUrl, callback) {
 /** Load raster image and extract pixel data */
 function loadImagePixelData(imageDataUrl, callback) {
     const img = new Image();
-    img.onload = function() {
+    img.onload = function () {
         const canvas = document.createElement('canvas');
         canvas.width = img.width;
         canvas.height = img.height;
         const ctx = canvas.getContext('2d');
-        
+
         // Draw the image
         ctx.drawImage(img, 0, 0);
-        
+
         // Get pixel data for heightmap
         const imageData = ctx.getImageData(0, 0, img.width, img.height);
         const pixelData = imageData.data;
-        
+
         console.log('Image loaded:', img.width, 'x', img.height, 'pixels');
         callback(imageDataUrl, pixelData, img.width, img.height);
     };
-    img.onerror = function() {
+    img.onerror = function () {
         console.error('Failed to load image');
     };
     img.src = imageDataUrl;
@@ -858,7 +858,7 @@ function processEngravingImage(imageDataUrl, pixelData, width, height) {
     const imagePreview = document.getElementById('imagePreview');
     const previewImg = document.getElementById('previewImg');
     const uploadBox = document.getElementById('uploadBox');
-    
+
     if (previewImg) {
         previewImg.src = imageDataUrl;
         // Store the image data for later use
@@ -868,23 +868,23 @@ function processEngravingImage(imageDataUrl, pixelData, width, height) {
         threejsViewport.engravingImageWidth = width;
         threejsViewport.engravingImageHeight = height;
     }
-    
+
     // Hide upload box and show preview
     if (uploadBox) uploadBox.style.display = 'none';
     if (imagePreview) imagePreview.style.display = 'block';
-    
+
     // Show the controls section
     const controls = document.getElementById('engravingControls');
     if (controls) {
         controls.style.display = 'block';
     }
-    
+
     // Enable engrave button
     const engraveBtn = document.getElementById('engraveBtn');
     if (engraveBtn) engraveBtn.disabled = false;
-    
+
     console.log('Image processed successfully. Adjust parameters and apply engraving.');
-    
+
     // Update the preview immediately after upload
     updateEngravingPreview();
 }
@@ -893,7 +893,7 @@ function processEngravingImage(imageDataUrl, pixelData, width, height) {
 function syncControl(param, value) {
     const valueId = param + 'Value';
     const input = document.getElementById(valueId);
-    
+
     if (input) {
         input.value = value;
     }
@@ -904,14 +904,14 @@ function updateEngravingPreview() {
     if (!threejsViewport || !threejsViewport.engravingImageData || threejsViewport.engravingSelectedFaceIndex === -1) {
         return;
     }
-    
+
     // Get current parameter values
     const scale = parseFloat(document.getElementById('scaleValue').value) / 100;
     const posX = parseFloat(document.getElementById('posXValue').value);
     const posY = parseFloat(document.getElementById('posYValue').value);
     const rotation = parseFloat(document.getElementById('rotationValue').value);
     const invert = document.getElementById('invertImage').checked;
-    
+
     // Update the engraving overlay
     threejsViewport.updateEngravingImageOverlay(scale, posX, posY, rotation, invert);
 }
@@ -921,73 +921,53 @@ function updateEngravingExtrusion() {
     if (!threejsViewport || !threejsViewport.engravingImageOverlay) {
         return;
     }
-    
+
     const depth = parseFloat(document.getElementById('depthValue').value) || 2;
-    
+
     // Update the extrusion solid preview
     threejsViewport.updateEngravingExtrusion(depth);
 }
 
-/** Perform the engraving operation (boolean cut) */
+/** Perform the engraving operation - Direct Application */
+let isApplyingDirectly = false;
+
 function performEngraving() {
-    console.log('=== performEngraving START ===');
-    
+    console.log('Starting direct engraving application...');
+
     if (!threejsViewport || !threejsViewport.engravingImageData || threejsViewport.engravingSelectedFaceIndex === -1) {
-        console.log('No image or face selected for engraving.');
+        alert('Please select a face and upload an image.');
         return;
     }
-    
-    const depth = parseFloat(document.getElementById('depthValue').value) || 2;
-    
-    console.log('Performing engraving with depth:', depth);
-    
-    // Show progress indicator
-    const engraveBtn = document.getElementById('engraveBtn');
-    if (engraveBtn) {
-        engraveBtn.disabled = true;
-        engraveBtn.textContent = '⏳ Engraving...';
+
+    const btn = document.getElementById('engraveBtn');
+    if (btn) {
+        btn.textContent = "Processing...";
+        btn.disabled = true;
     }
-    
-    // Get the extrusion mesh data from the viewport
-    const extrusionData = threejsViewport.getEngravingExtrusionData(depth);
-    
-    if (!extrusionData) {
-        console.error('Failed to get extrusion data');
-        if (engraveBtn) {
-            engraveBtn.disabled = false;
-            engraveBtn.textContent = '✂️ Engrave';
-        }
-        return;
-    }
-    
-    console.log('Sending engraving data to worker:', extrusionData);
-    
-    // Send to CAD worker for boolean operation
-    cascadeStudioWorker.postMessage({
-        type: 'performEngraving',
-        payload: extrusionData
-    });
-    
-    console.log('=== performEngraving END ===');
+
+    isApplyingDirectly = true;
+
+    // Start the worker chain
+    initializeEngravingWorker();
 }
 
 /** Handle engraving result from CAD worker */
-messageHandlers["engravingComplete"] = function(payload) {
+messageHandlers["engravingComplete"] = function (payload) {
     console.log('Engraving complete:', payload);
-    
+
     const engraveBtn = document.getElementById('engraveBtn');
-    
+
     if (payload.success) {
         // Close the dialog
         closeEngravingDialog();
-        
+
         // The CAD worker will have already updated the shape and re-rendered
         console.log('Engraving applied successfully!');
     } else {
         console.error('Engraving failed:', payload.error);
         alert('Engraving failed: ' + payload.error);
     }
-    
+
     if (engraveBtn) {
         engraveBtn.disabled = false;
         engraveBtn.textContent = '✂️ Engrave';
@@ -1000,11 +980,11 @@ function beginEngraving() {
         console.log('No image or face selected for engraving.');
         return;
     }
-    
+
     // Close the first dialog
     const firstDialog = document.getElementById('engravingDialog');
     if (firstDialog) firstDialog.style.display = 'none';
-    
+
     // Open depth preview dialog
     openDepthPreviewDialog();
 }
@@ -1017,7 +997,7 @@ function openDepthPreviewDialog() {
     const dialog = document.getElementById('depthPreviewDialog');
     if (dialog) {
         dialog.style.display = 'block';
-        
+
         // Initialize the worker
         initializeEngravingWorker();
     }
@@ -1029,17 +1009,17 @@ function closeDepthPreviewDialog() {
     if (dialog) {
         dialog.style.display = 'none';
     }
-    
+
     // Clean up worker
     if (engravingWorker) {
         engravingWorker.postMessage({ type: 'clear' });
     }
-    
+
     // Show the image overlay again
     if (threejsViewport && threejsViewport.showEngravingImageOverlay) {
         threejsViewport.showEngravingImageOverlay();
     }
-    
+
     // Reopen the first dialog
     const firstDialog = document.getElementById('engravingDialog');
     if (firstDialog) firstDialog.style.display = 'block';
@@ -1050,97 +1030,82 @@ function initializeEngravingWorker() {
     // Create worker if it doesn't exist
     if (!engravingWorker) {
         engravingWorker = new Worker('js/CADWorker/EngravingWorker.js');
-        
+
         // Set up message handler
-        engravingWorker.onmessage = function(e) {
+        engravingWorker.onmessage = function (e) {
             const { type, success, result, error } = e.data;
-            
-            switch(type) {
+
+            switch (type) {
                 case 'initialized':
                     if (success) {
                         console.log('Engraving worker initialized');
                         updateCalculationStatus('ready', 'Ready');
-                        // Trigger initial depth preview
-                        updateDepthPreview();
+
+                        // If applying directly, immediately calculate depth
+                        if (isApplyingDirectly) {
+                            updateDepthPreview();
+                        } else {
+                            // Trigger initial depth preview for interactive mode
+                            updateDepthPreview();
+                        }
                     } else {
                         console.error('Failed to initialize worker:', error);
                         updateCalculationStatus('error', 'Initialization failed');
+                        resetEngraveButton();
                     }
                     break;
-                    
+
                 case 'depthCalculated':
                     isCalculating = false;
                     if (success) {
-                        console.log('Depth calculated successfully:', result);
+                        console.log('Depth calculated successfully');
                         updateCalculationStatus('ready', 'Ready');
-                        // Apply the depth preview to the viewport
+                        // Apply the depth preview to the viewport (creates the mesh)
                         applyDepthPreviewToViewport(result);
+
+                        // If applying directly, immediately finalize!
+                        if (isApplyingDirectly) {
+                            finalizeEngraving();
+                        }
                     } else {
                         console.error('Depth calculation failed:', error);
+                        alert('Calculation failed: ' + error);
                         updateCalculationStatus('error', 'Calculation failed');
+                        resetEngraveButton();
                     }
                     break;
-                    
+
                 case 'cleared':
                     console.log('Worker cache cleared');
                     break;
             }
         };
     }
-    
-    // Load the image in the main thread and convert to pixel data
-    updateCalculationStatus('calculating', 'Loading image...');
-    
+
+    // Load the image and send init data
     const img = new Image();
-    img.onload = function() {
-        // Create canvas to process image
+    img.onload = function () {
         const canvas = document.createElement('canvas');
         canvas.width = img.width;
         canvas.height = img.height;
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0);
-        
         const imgData = ctx.getImageData(0, 0, img.width, img.height);
-        
-        // Get current engraving parameters
+
+        // Get parameters from the MAIN dialog
         const scale = parseFloat(document.getElementById('scaleValue').value) / 100;
         const posX = parseFloat(document.getElementById('posXValue').value);
         const posY = parseFloat(document.getElementById('posYValue').value);
         const rotation = parseFloat(document.getElementById('rotationValue').value);
         const invert = document.getElementById('invertImage').checked;
-        
-        // Send pixel data to worker
+
         engravingWorker.postMessage({
             type: 'initialize',
             data: {
                 imageWidth: img.width,
                 imageHeight: img.height,
                 imagePixels: imgData.data,
-                faceData: {
-                    vertices: threejsViewport.engravingFaceData.vertices.map(v => ({x: v.x, y: v.y, z: v.z})),
-                    center: {
-                        x: threejsViewport.engravingFaceData.center.x,
-                        y: threejsViewport.engravingFaceData.center.y,
-                        z: threejsViewport.engravingFaceData.center.z
-                    },
-                    normal: {
-                        x: threejsViewport.engravingFaceData.normal.x,
-                        y: threejsViewport.engravingFaceData.normal.y,
-                        z: threejsViewport.engravingFaceData.normal.z
-                    },
-                    tangent: {
-                        x: threejsViewport.engravingImageOverlay.userData.tangent.x,
-                        y: threejsViewport.engravingImageOverlay.userData.tangent.y,
-                        z: threejsViewport.engravingImageOverlay.userData.tangent.z
-                    },
-                    bitangent: {
-                        x: threejsViewport.engravingImageOverlay.userData.bitangent.x,
-                        y: threejsViewport.engravingImageOverlay.userData.bitangent.y,
-                        z: threejsViewport.engravingImageOverlay.userData.bitangent.z
-                    },
-                    tangentWidth: threejsViewport.engravingImageOverlay.userData.tangentWidth,
-                    bitangentHeight: threejsViewport.engravingImageOverlay.userData.bitangentHeight
-                },
+                faceData: extractFaceData(), // Refactored extraction
                 scale: scale,
                 posX: posX,
                 posY: posY,
@@ -1149,30 +1114,66 @@ function initializeEngravingWorker() {
             }
         });
     };
-    
-    img.onerror = function() {
+    img.onerror = function () {
         console.error('Failed to load image');
         updateCalculationStatus('error', 'Failed to load image');
+        resetEngraveButton();
     };
-    
     img.src = threejsViewport.engravingImageData;
 }
 
-/** Update depth preview */
+function resetEngraveButton() {
+    const btn = document.getElementById('engraveBtn');
+    if (btn) {
+        btn.textContent = "✂️ Engrave";
+        btn.disabled = false;
+    }
+    isApplyingDirectly = false;
+}
+
+function extractFaceData() {
+    return {
+        vertices: threejsViewport.engravingFaceData.vertices.map(v => ({ x: v.x, y: v.y, z: v.z })),
+        center: {
+            x: threejsViewport.engravingFaceData.center.x,
+            y: threejsViewport.engravingFaceData.center.y,
+            z: threejsViewport.engravingFaceData.center.z
+        },
+        normal: {
+            x: threejsViewport.engravingFaceData.normal.x,
+            y: threejsViewport.engravingFaceData.normal.y,
+            z: threejsViewport.engravingFaceData.normal.z
+        },
+        tangent: {
+            x: threejsViewport.engravingImageOverlay.userData.tangent.x,
+            y: threejsViewport.engravingImageOverlay.userData.tangent.y,
+            z: threejsViewport.engravingImageOverlay.userData.tangent.z
+        },
+        bitangent: {
+            x: threejsViewport.engravingImageOverlay.userData.bitangent.x,
+            y: threejsViewport.engravingImageOverlay.userData.bitangent.y,
+            z: threejsViewport.engravingImageOverlay.userData.bitangent.z
+        },
+        tangentWidth: threejsViewport.engravingImageOverlay.userData.tangentWidth,
+        bitangentHeight: threejsViewport.engravingImageOverlay.userData.bitangentHeight
+    };
+}
+
+/** Update depth preview - Modified to read from depthValue */
 function updateDepthPreview() {
     if (!engravingWorker || isCalculating) {
         console.log('Cannot update depth preview:', { hasWorker: !!engravingWorker, isCalculating });
         return;
     }
-    
-    const depthInput = document.getElementById('engravingDepth');
-    const depth = depthInput ? parseFloat(depthInput.value) : 1.0;
-    
+
+    const depthInput = document.getElementById('depthValue'); // READ FROM MAIN DIALOG
+    const depth = depthInput ? parseFloat(depthInput.value) : 2.0;
+
     console.log('Requesting depth calculation with depth:', depth);
-    
+
     isCalculating = true;
     updateCalculationStatus('calculating', 'Calculating...');
-    
+
     engravingWorker.postMessage({
         type: 'calculateDepth',
         data: { depth: depth }
@@ -1183,7 +1184,7 @@ function updateDepthPreview() {
 function updateCalculationStatus(state, text) {
     const indicator = document.getElementById('statusIndicator');
     const statusText = document.getElementById('statusText');
-    
+
     if (indicator) {
         indicator.className = 'status-indicator';
         if (state === 'calculating') {
@@ -1192,7 +1193,7 @@ function updateCalculationStatus(state, text) {
             indicator.classList.add('error');
         }
     }
-    
+
     if (statusText) {
         statusText.textContent = text;
     }
@@ -1202,7 +1203,7 @@ function updateCalculationStatus(state, text) {
 function applyDepthPreviewToViewport(result) {
     console.log('Applying depth preview to viewport:', result);
     if (!threejsViewport) return;
-    
+
     // Update the viewport with the depth preview
     threejsViewport.updateEngravingDepthPreview(result);
 }
@@ -1213,17 +1214,26 @@ function finalizeEngraving() {
         console.log('No image or face selected for engraving.');
         return;
     }
-    
+
     const depth = parseFloat(document.getElementById('engravingDepth').value);
-    
+
     console.log('Finalizing engraving with depth:', depth);
-    
-    // TODO: Implement actual geometry modification and export
-    
+
+    // Apply the engraving to the geometry (mesh stitching)
+    const success = threejsViewport.applyEngravingToGeometry();
+
+    if (success) {
+        console.log('Engraving applied successfully!');
+        alert('Engraving applied successfully!');
+    } else {
+        console.error('Failed to apply engraving');
+        alert('Failed to apply engraving');
+    }
+
     // Close dialogs
     closeDepthPreviewDialog();
     closeEngravingDialog();
-    
+
     // Clean up worker
     if (engravingWorker) {
         engravingWorker.terminate();
